@@ -1,8 +1,10 @@
 # DiskSage
 
-DiskSage is a cross-platform desktop disk analyzer built with Rust, Tauri 2, React,
-TypeScript, Vite, and MUI. Rust owns filesystem and analysis logic while React handles
-presentation.
+DiskSage is a desktop disk analyzer built with Rust, Tauri 2, React, TypeScript, Vite, and
+MUI. Rust owns filesystem and analysis logic while React handles presentation.
+
+The initial target platform is Windows 10/11 (x64). Linux support will be evaluated later
+and is not yet verified.
 
 This repository is currently at **M0 - Repository and engineering foundation**. Scanner
 and analysis features are not implemented yet.
@@ -19,8 +21,8 @@ and analysis features are not implemented yet.
 - Git
 - Docker Desktop with Docker Compose, only for container-based checks
 
-Linux development requires the Tauri system packages installed in
-`docker/Dockerfile.ci`.
+The Linux CI image in `docker/Dockerfile.ci` installs the Tauri system packages needed to
+run checks inside Docker. Native Linux desktop development is not yet verified.
 
 ## Getting started
 
@@ -66,6 +68,13 @@ desktop application.
 docker compose config
 docker compose run --rm ci
 ```
+
+## Repository guidelines
+
+Do not run project scaffolders or setup commands with force/overwrite flags in the
+repository root. Existing project documentation such as `DISKSAGE_PROJECT_PLAN.md`,
+`README.md`, and `docs/PROGRESS.md` must be preserved. The CI check script fails if those
+required documents are missing.
 
 ## Project structure
 

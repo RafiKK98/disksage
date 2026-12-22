@@ -2,7 +2,7 @@
 
 ## M0 - Repository and engineering foundation
 
-Status: implemented, awaiting approval before M1. Not committed.
+Status: implemented and pushed. Maintenance verification completed, uncommitted.
 
 ### Environment notes
 
@@ -44,6 +44,37 @@ Status: implemented, awaiting approval before M1. Not committed.
 - `docker run --rm disksage-ci:latest bash -c "bun --version && rustc --version && cargo --version"`:
   passed (Bun 1.5.0, rustc 1.100.1, cargo 1.100.1).
 
+### Maintenance verification
+
+- Git state checked: branch `main`, tracking `origin/main`, clean working tree before
+  maintenance. `DISKSAGE_PROJECT_PLAN.md` exists (21,528 bytes) and is tracked in commit
+  `75ea6fa`.
+- Plan disappearance review: M0 scaffolding used
+  `bunx create-tauri-app@latest . --manager bun --template react-ts --identifier com.disksage.app --yes --force --tauri-version 2`
+  in the non-empty repository root. The plan was read from the root immediately before that
+  command and was absent from the root listing immediately after template creation. A search
+  of repository files for cleanup/removal commands found no script that deletes root
+  documentation; the only matches were Docker package-list cleanup, the React test cleanup
+  import, and process documentation. The `--force` scaffolder run in the repository root is
+  the evidenced cause of the deletion.
+- Safeguards added: `README.md` now documents not to use force/overwrite scaffolders in the
+  repository root and to preserve project documentation. `scripts/ci-check.sh` fails if
+  `DISKSAGE_PROJECT_PLAN.md`, `README.md`, or `docs/PROGRESS.md` is missing.
+- `docker compose build` after adding `rustup component add rustfmt clippy` to
+  `docker/Dockerfile.ci`: passed.
+- `docker compose run --rm ci`: initially failed at `cargo fmt` because the Rust base image
+  lacked the rustfmt component. After the Dockerfile fix, the full script passed:
+  - `bun install --frozen-lockfile`: passed (no lockfile changes).
+  - `bun run format:check`, `lint`, `typecheck`: passed.
+  - `bun run test`: 1 test passed.
+  - `bun run build`: passed (909 modules).
+  - `cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check`: passed.
+  - `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings`:
+    passed.
+  - `cargo test --manifest-path src-tauri/Cargo.toml --all-targets`: passed, 0 tests.
+- README wording reviewed: removed the unverified cross-platform claim; it now states Windows
+  10/11 (x64) is the initial target and Linux support is not yet verified.
+
 ### Deferred to later milestones
 
 - Application shell, navigation, and light/dark theme switching (M1).
@@ -53,7 +84,5 @@ Status: implemented, awaiting approval before M1. Not committed.
 
 ### Known limitations
 
-- `scripts/ci-check.sh` has not been executed end-to-end inside the container yet because it
-  operates on the bind-mounted workspace; the image build and toolchain availability were
-  verified instead.
 - The Tauri template icons remain in place; custom branding is deferred to M7.
+- No Rust behavior tests exist yet; `cargo test` runs successfully with 0 tests.

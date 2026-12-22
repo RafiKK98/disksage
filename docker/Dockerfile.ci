@@ -16,6 +16,8 @@ RUN apt-get update \
         wget \
     && rm -rf /var/lib/apt/lists/*
 
+RUN rustup component add rustfmt clippy
+
 COPY --from=oven/bun:1 /usr/local/bin/bun /usr/local/bin/bun
 
 WORKDIR /workspace
