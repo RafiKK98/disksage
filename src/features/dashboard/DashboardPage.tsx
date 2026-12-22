@@ -12,6 +12,7 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
+import { ScannerPanel } from "../scanner/ScannerPanel";
 import { useAppStatus } from "./useAppStatus";
 
 function StatusField({ label, value }: { label: string; value: string }) {
@@ -40,6 +41,8 @@ export function DashboardPage() {
 
   return (
     <Stack spacing={3}>
+      <ScannerPanel />
+
       <Paper variant="outlined" sx={{ p: { xs: 2, md: 3 } }}>
         <Stack spacing={2.5}>
           <Stack
@@ -147,13 +150,13 @@ export function DashboardPage() {
         <Stack spacing={1.5}>
           <Typography variant="h6">Milestone focus</Typography>
           <Typography variant="body2" color="text.secondary">
-            The desktop shell, navigation, theme persistence, and typed Rust command boundary are
-            implemented. Disk scanning begins in M2.
+            The desktop shell, navigation, theme persistence, typed Rust command boundary, and
+            read-only filesystem scanner are implemented. Storage analysis begins in M3.
           </Typography>
           <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
-            <Chip size="small" color="primary" variant="outlined" label="M1 · Shell ready" />
-            <Chip size="small" variant="outlined" label="M2 · Scanner planned" />
-            <Chip size="small" variant="outlined" label="M3 · Analysis planned" />
+            <Chip size="small" color="primary" variant="outlined" label="M1 - Shell ready" />
+            <Chip size="small" color="primary" variant="outlined" label="M2 - Scanner ready" />
+            <Chip size="small" variant="outlined" label="M3 - Analysis planned" />
           </Stack>
         </Stack>
       </Paper>

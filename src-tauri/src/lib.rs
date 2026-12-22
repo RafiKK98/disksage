@@ -10,7 +10,14 @@ pub mod storage;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![commands::status::get_app_status])
+        .plugin(tauri_plugin_dialog::init())
+        .manage(scanner::ScanRegistry::new())
+        .invoke_handler(tauri::generate_handler![
+            commands::status::get_app_status,
+            commands::scanner::start_scan,
+            commands::scanner::cancel_scan,
+            commands::scanner::get_scan_report
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

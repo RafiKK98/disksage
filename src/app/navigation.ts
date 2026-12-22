@@ -25,7 +25,7 @@ export const APP_SECTIONS: AppSection[] = [
   {
     id: "overview",
     label: "Overview",
-    description: "Application status and project readiness.",
+    description: "Scan a folder and review application readiness.",
     icon: DashboardRoundedIcon,
     page: DashboardPage,
   },

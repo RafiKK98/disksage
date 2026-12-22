@@ -1,10 +1,57 @@
 # Progress
 
-## M1 - Desktop shell and Rust command boundary
+## M2 - Filesystem scanner and Tauri dialog integration
 
-Status: implemented, uncommitted, awaiting review. No M2 scanner work has started.
+Status: implemented, verified, uncommitted. Awaiting review.
 
 ### Included
+
+- Native directory selection via `@tauri-apps/plugin-dialog` (`open({ directory: true })`), gated by the `dialog:allow-open` Tauri capability.
+- Robust Rust recursive filesystem scanner (`src-tauri/src/scanner/`):
+  - Traversal with root validation, canonicalization, and strict relative-path boundary checks to prevent path traversal escape.
+  - Automatic detection and skipping of symbolic links and Windows reparse points (`FILE_ATTRIBUTE_REPARSE_POINT`) to avoid cycles and escape vectors.
+  - Bounded worker pool (default parallelism clamped between 1 and 8) using a shared queue and condition variables.
+  - Non-blocking asynchronous scan initiation with detached thread execution, panic recovery, throttled 100ms progress events (`scan-progress`), and completion events (`scan-finished`).
+  - Thread-safe session management (`ScanRegistry`) with independent cancellation tokens (`AtomicBool`), unique `scan-N` identifiers, and bounded completed result storage (retaining up to 4 completed sessions).
+  - Status classification distinguishing `completed`, `partial` (when non-fatal I/O, permission, or not-found errors occur), `cancelled`, and `failed`.
+  - Issue preview capping (`REPORT_ISSUE_LIMIT = 50`) in reports while maintaining total issue counts.
+- Typed frontend scanner architecture (`src/api/scanner.ts` and `src/features/scanner/`):
+  - `ScannerProvider` managing application-wide scan state, lazy Tauri event subscriptions, duplicate start protection, and report retrieval.
+  - `ScannerPanel` on the Overview dashboard providing native folder picking, start/cancel controls, real-time progress metrics (files, folders, size, duration, current path), status chips, and detailed issue lists for partial scans.
+- Comprehensive test coverage:
+  - 31 backend unit and integration tests covering traversal, empty directories, count/size accumulation, symlink/junction boundary checks, root validation, status classification, cancellation, session isolation, and report capping. (Windows tests use `mklink /J` junctions because administrator privileges are required to create symbolic links).
+  - 25 frontend tests (Vitest + React Testing Library) covering the scanner provider and panel interactions, folder selection, start guardrails, progress updates, cancellation flow, partial warnings, and error handling.
+
+### Architecture decisions
+
+- **Bounded concurrency:** The Rust orchestrator uses a worker pool capped at 8 threads to prevent thread starvation and excessive memory pressure on large directories.
+- **Flat progress payloads:** `scan-progress` events emit lightweight aggregate counters (`filesScanned`, `directoriesScanned`, `bytesScanned`, `issuesCount`, `currentPath`, `elapsedMs`) rather than streaming every discovered file entry, keeping IPC overhead minimal.
+- **Backend result storage with issue capping:** Full scan results remain in backend memory (`ScanRegistry`), while the `get_scan_report` command returns a summary and a capped issue preview (up to 50 items) to prevent massive IPC payloads from freezing the UI.
+- **Secure path boundary enforcement:** The scanner validates root candidates, rejects symlinks and directory junctions as roots, and re-validates each traversed directory against the canonical root boundary.
+- **Local state and context:** Scan state is hoisted via `ScannerProvider` in `App.tsx` so state persists across navigation between dashboard sections.
+
+### Commands run and results
+
+- `bun run format:check`: passed.
+- `bun run lint`: passed.
+- `bun run typecheck`: passed.
+- `bun run test`: 6 test files passed, 25 tests passed (including `ScannerPanel.test.tsx` and `scanner.test.ts`).
+- `bun run build`: passed (Vite production bundle generated successfully).
+- `cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check`: passed.
+- `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings`: passed.
+- `cargo test --manifest-path src-tauri/Cargo.toml --all-targets`: 31 tests passed successfully.
+- `docker compose run --rm ci`: passed successfully in the Linux CI container (Bun checks, Vitest, Vite build, Cargo fmt, Clippy, and Cargo tests).
+- `bun run tauri dev`: desktop application launched; UI Automation and manual inspection verified the new scanner panel, native folder selection, scan execution, and progress/result reporting.
+
+### Known limitations
+
+- Storage analysis (M3), duplicate detection (M4), cleanup workflows (M5), and history persistence (M6) are intentionally not implemented yet.
+- Navigation does not use URL routing and resets to Overview on application restart.
+- Custom branding and icons are deferred to M7.
+
+## M1 - Desktop shell and Rust command boundary
+
+Status: implemented, committed, and pushed (`9fb2990`).
 
 - Desktop shell with DiskSage branding, a persistent sidebar on desktop, a temporary
   navigation drawer on narrow windows, a page header, and a scrollable content area.

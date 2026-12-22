@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchAppStatus, type AppStatus } from "../../api/appStatus";
 import { TauriCommandError } from "../../api/tauri";
+import { ScannerProvider } from "../scanner/ScannerProvider";
 import { DashboardPage } from "./DashboardPage";
 
 vi.mock("../../api/appStatus", () => ({
@@ -21,6 +22,14 @@ beforeEach(() => {
   fetchAppStatusMock.mockReset();
 });
 
+function renderDashboard() {
+  return render(
+    <ScannerProvider>
+      <DashboardPage />
+    </ScannerProvider>,
+  );
+}
+
 describe("DashboardPage", () => {
   it("shows loading and success states for the status command", async () => {
     let resolveStatus: (value: AppStatus) => void = () => undefined;
@@ -30,7 +39,7 @@ describe("DashboardPage", () => {
       }),
     );
 
-    render(<DashboardPage />);
+    renderDashboard();
 
     expect(screen.getByText("Contacting the DiskSage backend...")).toBeInTheDocument();
 
@@ -49,7 +58,7 @@ describe("DashboardPage", () => {
       .mockResolvedValueOnce(status);
 
     const user = userEvent.setup();
-    render(<DashboardPage />);
+    renderDashboard();
 
     expect(await screen.findByText("Backend unavailable")).toBeInTheDocument();
 

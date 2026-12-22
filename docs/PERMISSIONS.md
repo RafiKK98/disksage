@@ -5,10 +5,13 @@ DiskSage follows the principle of least privilege for the desktop boundary.
 ## Current capability
 
 - `src-tauri/capabilities/default.json` applies only to the `main` window.
-- The only granted permission set is `core:default`.
-- No filesystem, shell, HTTP, dialog, opener, or other plugin permissions are enabled.
-- The only registered application command is `get_app_status`, implemented in
-  `src-tauri/src/commands/status.rs` and registered in `src-tauri/src/lib.rs`.
+- Granted permission sets: `core:default` and `dialog:allow-open` (required for native folder selection via `@tauri-apps/plugin-dialog`).
+- No shell, HTTP, opener, or other plugin permissions are enabled.
+- Registered application commands:
+  - `get_app_status`: returns environment and metadata status.
+  - `start_scan`: initiates a background filesystem scan for a validated root path.
+  - `cancel_scan`: requests cancellation of an active scan session.
+  - `get_scan_report`: retrieves summary statistics and capped issue previews for a completed, partial, or cancelled scan.
 
 Tauri capabilities gate core and plugin permissions. Application commands are a separate
 explicit boundary: a command must be registered in `invoke_handler` before the frontend can
