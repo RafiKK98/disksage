@@ -1,0 +1,17 @@
+services:
+  ci:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.ci
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+      - cargo-registry:/usr/local/cargo/registry
+      - cargo-target:/workspace/src-tauri/target
+    environment:
+      CARGO_TERM_COLOR: always
+    command: ["bash", "scripts/ci-check.sh"]
+
+volumes:
+  cargo-registry:
+  cargo-target:
