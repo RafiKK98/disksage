@@ -1,5 +1,70 @@
 # Progress
 
+## M1 - Desktop shell and Rust command boundary
+
+Status: implemented, uncommitted, awaiting review. No M2 scanner work has started.
+
+### Included
+
+- Desktop shell with DiskSage branding, a persistent sidebar on desktop, a temporary
+  navigation drawer on narrow windows, a page header, and a scrollable content area.
+- Sidebar navigation for Overview, Large Files, File Types, Duplicates, and Scan History.
+- Overview page with a live Rust status panel and honest milestone information. The other
+  destinations use truthful empty states tied to M3, M4, and M6; no fake metrics or actions
+  were added.
+- Centralized MUI light and dark themes with intentionally different palettes and component
+  defaults. Theme mode is provided through `ThemeModeProvider`, persisted in
+  `localStorage` under `disksage.theme-mode`, and falls back to the operating-system
+  preference when no stored value exists.
+- Typed frontend command layer: `invokeCommand`, structured `TauriCommandError`
+  normalization, runtime validation of the application status payload, and `fetchAppStatus`.
+- Rust status model (`AppStatus`), structured `AppError` serialized as
+  `{ "code": "...", "message": "..." }`, and a thin `get_app_status` command registered in
+  `invoke_handler`.
+- Tauri capabilities remain limited to `core:default` for the main window. The command and
+  permission boundary is documented in `docs/PERMISSIONS.md`.
+- Tests added for the shell, navigation, theme persistence, API validation/error handling,
+  dashboard loading/success/error states, Rust status metadata, and error serialization.
+
+### Architecture decisions
+
+- Navigation is local React state rather than React Router. The current application has a
+  single window with one active section, so a routing dependency would add cost without
+  benefit. This can be revisited if deep links or multiple top-level windows are required.
+- Frontend pages remain feature-oriented under `src/features`, with shared presentation in
+  `src/components` and the typed command boundary in `src/api`.
+- Rust owns the status contract. The frontend validates the response at runtime instead of
+  trusting an unchecked generic payload.
+- Command handlers stay thin. `get_app_status` returns `AppStatus::current()`; metadata and
+  error behavior live in the model and error modules.
+
+### Commands run and results
+
+- `bun run format:check`: passed.
+- `bun run lint`: passed.
+- `bun run typecheck`: passed.
+- `bun run test`: 4 test files passed, 11 tests passed.
+- `bun run build`: passed (938 modules, production bundle generated).
+- `cargo fmt --all -- --check`: passed.
+- `cargo clippy --all-targets --all-features -- -D warnings`: passed.
+- `cargo test --all-targets`: 7 tests passed.
+- `bun run tauri dev`: desktop window opened with title `DiskSage`, Vite served HTTP 200,
+  and UI Automation exposed the navigation labels, `Application status`, `Connected`,
+  version `0.1.0`, environment `development`, and the theme toggle. The theme toggle was
+  invoked through the desktop UI, the changed preference survived a relaunch, and the
+  Large Files navigation opened its empty state.
+- `docker compose run --rm ci`: passed after the M1 changes, including frontend checks,
+  Rust formatting, Clippy, and tests.
+
+### Known limitations
+
+- Scanner, analysis, duplicate detection, cleanup, and history features are intentionally
+  not implemented yet.
+- Navigation does not use URL routing and resets to Overview when the application restarts.
+- The Tauri template icons remain in place; custom branding is deferred to M7.
+- Light and dark themes are implemented and covered by tests, but only the Windows desktop
+  shell has been manually launched and inspected.
+
 ## M0 - Repository and engineering foundation
 
 Status: implemented and pushed. Maintenance verification completed, uncommitted.

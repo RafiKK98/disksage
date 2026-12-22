@@ -6,8 +6,9 @@ MUI. Rust owns filesystem and analysis logic while React handles presentation.
 The initial target platform is Windows 10/11 (x64). Linux support will be evaluated later
 and is not yet verified.
 
-This repository is currently at **M0 - Repository and engineering foundation**. Scanner
-and analysis features are not implemented yet.
+This repository is currently at **M1 - Desktop shell and Rust command boundary**. The
+application shell, navigation, light/dark themes, and typed Rust status command are
+implemented. Scanner and analysis features are not implemented yet.
 
 ## Prerequisites
 
@@ -23,6 +24,9 @@ and analysis features are not implemented yet.
 
 The Linux CI image in `docker/Dockerfile.ci` installs the Tauri system packages needed to
 run checks inside Docker. Native Linux desktop development is not yet verified.
+
+Tauri permissions and the application command boundary are documented in
+[`docs/PERMISSIONS.md`](docs/PERMISSIONS.md).
 
 ## Getting started
 
@@ -80,10 +84,11 @@ required documents are missing.
 
 ```text
 src/                    React + TypeScript application
+  api/                  Typed Tauri command wrappers
   app/                  Application shell and providers
   components/           Shared UI components
   features/             Feature-oriented UI modules
-  theme/                MUI theme configuration
+  theme/                MUI theme configuration and persistence
 src-tauri/              Rust application core
   src/commands/         Thin Tauri command adapters
   src/scanner/          Traversal and scan orchestration
