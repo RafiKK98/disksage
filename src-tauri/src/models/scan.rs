@@ -1,3 +1,4 @@
+use super::StorageAnalysis;
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -120,6 +121,7 @@ pub struct CancelScanResponse {
 pub struct ScanReport {
     pub scan_id: String,
     pub summary: ScanSummary,
+    pub analysis: StorageAnalysis,
     pub issues: Vec<ScanIssue>,
     pub total_issue_count: u64,
     pub failure_message: Option<String>,
@@ -136,10 +138,11 @@ pub struct ScanResult {
 }
 
 impl ScanResult {
-    pub fn report(&self, issue_limit: usize) -> ScanReport {
+    pub fn report(&self, issue_limit: usize, analysis: StorageAnalysis) -> ScanReport {
         ScanReport {
             scan_id: self.scan_id.clone(),
             summary: self.summary.clone(),
+            analysis,
             issues: self.issues.iter().take(issue_limit).cloned().collect(),
             total_issue_count: self.summary.issue_count,
             failure_message: self.failure_message.clone(),
@@ -263,12 +266,23 @@ mod tests {
             failure_message: None,
         };
 
-        let report = result.report(2);
+        let analysis = StorageAnalysis {
+            total_bytes: 42,
+            file_count: 1,
+            directory_count: 2,
+            ..StorageAnalysis::default()
+        };
+        let report = result.report(2, analysis.clone());
 
         assert_eq!(report.scan_id, "scan-1");
         assert_eq!(report.total_issue_count, 5);
+        assert_eq!(report.analysis, analysis);
         assert_eq!(report.issues.len(), 2);
         assert_eq!(report.issues[0].path, "private/0");
         assert_eq!(report.issues[1].path, "private/1");
+
+        let serialized = serde_json::to_value(report).expect("report should serialize");
+        assert_eq!(serialized["analysis"]["fileCount"], json!(1));
+        assert_eq!(serialized["analysis"]["totalBytes"], json!(42));
     }
 }

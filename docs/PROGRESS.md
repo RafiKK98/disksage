@@ -1,8 +1,62 @@
 # Progress
 
-## M2 - Filesystem scanner and Tauri dialog integration
+## M3 - Storage analysis and dashboard
 
 Status: implemented, verified, uncommitted. Awaiting review.
+
+### Included
+
+- Rust storage analysis (`src-tauri/src/analyzer/storage.rs`, `src-tauri/src/models/analysis.rs`):
+  - Aggregates captured scan entries into total bytes, file count, directory count, zero-byte file count, category usage, extension usage, largest files, and largest directories.
+  - Normalizes extensions to lowercase, categorizes common document, image, video, audio, archive, code, and application extensions, and safely groups unknown or extensionless files under `other`.
+  - Recursively accumulates directory totals from captured file ancestors while excluding the scan root from the largest-directories list because the root total is already in the summary.
+  - Uses deterministic sorting and bounds IPC payloads: up to 100 largest files, 50 largest directories, and 20 top extensions.
+  - Treats partial and cancelled scans as captured-entry-only analysis without claiming complete coverage.
+- Analysis is computed once when a scan finishes and cached with the completed session in `ScanRegistry`; `get_scan_report` returns it as `ScanReport.analysis`. Progress and completion events remain unchanged.
+- Typed frontend report contract (`src/api/scanner.ts`):
+  - Added `StorageAnalysis`, category, extension, largest-file, and largest-directory types.
+  - Added runtime validation for analysis fields, category enums, extensionless groups, nullable modification times, and malformed payloads.
+- Analysis dashboard and M3 pages (`src/features/analysis/`, `src/features/dashboard/`, `src/features/large-files/`, `src/features/file-types/`):
+  - Overview now shows real storage summary metrics, category breakdown bars, top extensions, largest files, and largest directories instead of the milestone placeholder.
+  - Large Files and File Types pages now render real analysis instead of `Planned for M3` placeholders. M4 and M6 placeholders remain unchanged.
+  - Tables support search, sorting, pagination, bounded row counts, and horizontal scrolling on narrow screens.
+  - `AnalysisStateBoundary` distinguishes idle, scanning/finishing, failed, complete, completed-with-warnings, partial, and cancelled states, with status labels, incomplete-scan notices, and useful empty/error states.
+  - Layouts use MUI theme tokens and responsive grids, and tables expose accessible labels, progress bars, and sortable headers.
+- Test coverage added:
+  - Rust: known fixture-directory aggregates, nested directory totals, category mapping, normalized/unknown/extensionless extensions, empty scans, zero-byte files, partial captured sets, deterministic sorting, payload caps, serialization, and cached partial-report analysis.
+  - Frontend: API parsing and malformed analysis payloads, formatting/division-by-zero behavior, category bars, extension/file/directory search-sort-pagination interactions, overview and page state transitions, incomplete-scan labels, and dashboard integration with a completed scan report.
+
+### Architecture decisions
+
+- **Compute once in Rust at scan completion:** Storage analysis is derived from the final captured entries in `commands/scanner.rs` and cached beside the scan result in `ScanRegistry`. `get_scan_report` returns the cached analysis rather than recomputing it or streaming it in progress events.
+- **Bounded report payloads:** Caps on extensions, files, and directories keep reports responsive while summaries and category totals still account for all captured entries.
+- **Presentation-only frontend calculations:** The frontend validates and formats backend analysis and computes display percentages from backend totals; it does not re-aggregate raw scan entries.
+- **Explicit incomplete-scan communication:** Scan status and warning counts determine the analysis badge and notice so partial or cancelled results are visibly distinguished from complete scans.
+
+### Commands run and results
+
+- `bun run format:check`: passed.
+- `bun run lint`: passed.
+- `bun run typecheck`: passed.
+- `bun run test`: 8 test files passed, 54 tests passed.
+- `bun run build`: passed (Vite production bundle generated; Vite emitted a >500 kB chunk advisory to address during M7 hardening).
+- `cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check`: passed.
+- `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings`: passed.
+- `cargo test --manifest-path src-tauri/Cargo.toml --all-targets`: 43 tests passed.
+- `docker compose run --rm ci`: passed in the Linux CI container, including 54 frontend tests and 43 Rust tests.
+- `bun run tauri dev`: desktop application launched and manually verified through UI Automation against a known fixture directory (`4096`-byte `media/photo.PNG`, `2048`-byte `docs/report.pdf`, empty `docs/empty.txt`, and `7`-byte extensionless `README`). Verified 4 files, 3 folders, 6.0 KB total, image/document/other category shares, normalized extensions, largest file and directory lists, largest-files search filtering, and the Large Files and File Types pages.
+
+### Known limitations
+
+- Duplicate detection (M4), cleanup workflows (M5), and scan-history persistence (M6) are intentionally not implemented yet.
+- Analysis is held in memory for the completed scan session and is not persisted across application restarts until M6.
+- Manual desktop verification was performed on Windows 10/11; native Linux desktop behavior is not yet verified.
+- Extension categorization is a fixed built-in mapping; unrecognized and extensionless files are grouped safely under `other`.
+- Navigation remains local React state and resets to Overview on application restart.
+
+## M2 - Filesystem scanner and Tauri dialog integration
+
+Status: implemented, verified, and committed (`673e113`).
 
 ### Included
 
@@ -45,7 +99,7 @@ Status: implemented, verified, uncommitted. Awaiting review.
 
 ### Known limitations
 
-- Storage analysis (M3), duplicate detection (M4), cleanup workflows (M5), and history persistence (M6) are intentionally not implemented yet.
+- At M2 completion, storage analysis (M3), duplicate detection (M4), cleanup workflows (M5), and history persistence (M6) were not implemented yet; M3 is now covered above.
 - Navigation does not use URL routing and resets to Overview on application restart.
 - Custom branding and icons are deferred to M7.
 

@@ -1,3 +1,4 @@
+use crate::analyzer::analyze_entries;
 use crate::errors::{AppError, AppResult};
 use crate::models::{
     CancelScanResponse, ScanFinishedEvent, ScanProgress, ScanProgressEvent, ScanReport,
@@ -81,8 +82,9 @@ pub fn start_scan(
                 ),
             };
             let status = result.summary.status;
+            let analysis = analyze_entries(&result.entries);
 
-            registry_handle.complete_session(&thread_scan_id, result);
+            registry_handle.complete_session(&thread_scan_id, result, analysis);
             let _ = finish_app.emit(
                 SCAN_FINISHED_EVENT,
                 ScanFinishedEvent {

@@ -46,7 +46,18 @@ describe("App", () => {
     expect(
       screen.getByRole("heading", { level: 2, name: "No large files yet" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Planned for M3")).toBeInTheDocument();
+    expect(
+      screen.getByText("Scan a folder from Overview to rank its largest files by size."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Planned for M3")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "File Types" }));
+
+    expect(screen.getByRole("heading", { level: 1, name: "File Types" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 2, name: "No file type breakdown yet" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Planned for M3")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Duplicates" }));
 

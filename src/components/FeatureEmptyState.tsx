@@ -6,7 +6,7 @@ interface FeatureEmptyStateProps {
   icon: ComponentType<SvgIconProps>;
   title: string;
   description: string;
-  milestone: string;
+  milestone?: string;
 }
 
 export function FeatureEmptyState({
@@ -46,7 +46,7 @@ export function FeatureEmptyState({
         <Typography variant="body2" color="text.secondary">
           {description}
         </Typography>
-        <Chip size="small" variant="outlined" label={`Planned for ${milestone}`} />
+        {milestone && <Chip size="small" variant="outlined" label={`Planned for ${milestone}`} />}
       </Stack>
     </Paper>
   );

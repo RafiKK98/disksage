@@ -62,15 +62,69 @@ export interface CancelScanResponse {
   cancellationRequested: boolean;
 }
 
+export type FileCategory =
+  "documents" | "images" | "videos" | "audio" | "archives" | "code" | "applications" | "other";
+
+export interface FileCategoryUsage {
+  category: FileCategory;
+  fileCount: number;
+  totalBytes: number;
+}
+
+export interface ExtensionUsage {
+  extension: string | null;
+  category: FileCategory;
+  fileCount: number;
+  totalBytes: number;
+}
+
+export interface LargestFile {
+  relativePath: string;
+  name: string;
+  extension: string | null;
+  category: FileCategory;
+  sizeBytes: number;
+  modifiedAtMs: number | null;
+}
+
+export interface LargestDirectory {
+  relativePath: string;
+  totalBytes: number;
+  fileCount: number;
+}
+
+export interface StorageAnalysis {
+  totalBytes: number;
+  fileCount: number;
+  directoryCount: number;
+  zeroByteFileCount: number;
+  categories: FileCategoryUsage[];
+  topExtensions: ExtensionUsage[];
+  largestFiles: LargestFile[];
+  largestDirectories: LargestDirectory[];
+}
+
 export interface ScanReport {
   scanId: string;
   summary: ScanSummary;
+  analysis: StorageAnalysis;
   issues: ScanIssue[];
   totalIssueCount: number;
   failureMessage: string | null;
 }
 
 const SCAN_STATUSES: readonly ScanStatus[] = ["completed", "partial", "cancelled", "failed"];
+
+const FILE_CATEGORIES: readonly FileCategory[] = [
+  "documents",
+  "images",
+  "videos",
+  "audio",
+  "archives",
+  "code",
+  "applications",
+  "other",
+];
 
 const ISSUE_KINDS: readonly ScanIssueKind[] = [
   "permission_denied",
@@ -114,6 +168,41 @@ function requireNullableString(
   const value = record[field];
   if (value === null || typeof value === "string") {
     return value;
+  }
+
+  throw invalidResponse(`The desktop backend returned an unexpected ${context} field: ${field}.`);
+}
+
+function requireNullableInteger(
+  record: Record<string, unknown>,
+  field: string,
+  context: string,
+): number | null {
+  const value = record[field];
+  if (value === null || (typeof value === "number" && Number.isSafeInteger(value))) {
+    return value;
+  }
+
+  throw invalidResponse(`The desktop backend returned an unexpected ${context} field: ${field}.`);
+}
+
+function requireArray(record: Record<string, unknown>, field: string, context: string): unknown[] {
+  const value = record[field];
+  if (!Array.isArray(value)) {
+    throw invalidResponse(`The desktop backend returned an unexpected ${context} field: ${field}.`);
+  }
+
+  return value;
+}
+
+function requireFileCategory(
+  record: Record<string, unknown>,
+  field: string,
+  context: string,
+): FileCategory {
+  const value = record[field];
+  if (typeof value === "string" && FILE_CATEGORIES.includes(value as FileCategory)) {
+    return value as FileCategory;
   }
 
   throw invalidResponse(`The desktop backend returned an unexpected ${context} field: ${field}.`);
@@ -242,14 +331,76 @@ function parseScanSummary(payload: unknown): ScanSummary {
   };
 }
 
+function parseFileCategoryUsage(payload: unknown): FileCategoryUsage {
+  const record = requireRecord(payload, "file category usage");
+  const context = "file category usage";
+
+  return {
+    category: requireFileCategory(record, "category", context),
+    fileCount: requireNonNegativeInteger(record, "fileCount", context),
+    totalBytes: requireNonNegativeInteger(record, "totalBytes", context),
+  };
+}
+
+function parseExtensionUsage(payload: unknown): ExtensionUsage {
+  const record = requireRecord(payload, "extension usage");
+  const context = "extension usage";
+
+  return {
+    extension: requireNullableString(record, "extension", context),
+    category: requireFileCategory(record, "category", context),
+    fileCount: requireNonNegativeInteger(record, "fileCount", context),
+    totalBytes: requireNonNegativeInteger(record, "totalBytes", context),
+  };
+}
+
+function parseLargestFile(payload: unknown): LargestFile {
+  const record = requireRecord(payload, "largest file");
+  const context = "largest file";
+
+  return {
+    relativePath: requireString(record, "relativePath", context),
+    name: requireString(record, "name", context),
+    extension: requireNullableString(record, "extension", context),
+    category: requireFileCategory(record, "category", context),
+    sizeBytes: requireNonNegativeInteger(record, "sizeBytes", context),
+    modifiedAtMs: requireNullableInteger(record, "modifiedAtMs", context),
+  };
+}
+
+function parseLargestDirectory(payload: unknown): LargestDirectory {
+  const record = requireRecord(payload, "largest directory");
+  const context = "largest directory";
+
+  return {
+    relativePath: requireString(record, "relativePath", context),
+    totalBytes: requireNonNegativeInteger(record, "totalBytes", context),
+    fileCount: requireNonNegativeInteger(record, "fileCount", context),
+  };
+}
+
+export function parseStorageAnalysis(payload: unknown): StorageAnalysis {
+  const record = requireRecord(payload, "storage analysis");
+  const context = "storage analysis";
+
+  return {
+    totalBytes: requireNonNegativeInteger(record, "totalBytes", context),
+    fileCount: requireNonNegativeInteger(record, "fileCount", context),
+    directoryCount: requireNonNegativeInteger(record, "directoryCount", context),
+    zeroByteFileCount: requireNonNegativeInteger(record, "zeroByteFileCount", context),
+    categories: requireArray(record, "categories", context).map(parseFileCategoryUsage),
+    topExtensions: requireArray(record, "topExtensions", context).map(parseExtensionUsage),
+    largestFiles: requireArray(record, "largestFiles", context).map(parseLargestFile),
+    largestDirectories: requireArray(record, "largestDirectories", context).map(
+      parseLargestDirectory,
+    ),
+  };
+}
+
 export function parseScanReport(payload: unknown): ScanReport {
   const record = requireRecord(payload, "scan report");
   const context = "scan report";
-  const rawIssues = record.issues;
-
-  if (!Array.isArray(rawIssues)) {
-    throw invalidResponse("The desktop backend returned an unexpected scan report field: issues.");
-  }
+  const rawIssues = requireArray(record, "issues", context);
 
   const totalIssueCount = requireNonNegativeInteger(record, "totalIssueCount", context);
   if (rawIssues.length > totalIssueCount) {
@@ -259,6 +410,7 @@ export function parseScanReport(payload: unknown): ScanReport {
   return {
     scanId: requireString(record, "scanId", context),
     summary: parseScanSummary(record.summary),
+    analysis: parseStorageAnalysis(record.analysis),
     issues: rawIssues.map(parseScanIssue),
     totalIssueCount,
     failureMessage: requireNullableString(record, "failureMessage", context),

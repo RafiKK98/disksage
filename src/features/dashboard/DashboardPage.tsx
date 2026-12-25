@@ -1,6 +1,7 @@
 import CheckCircleRoundedIcon from "@mui/icons-material/CheckCircleRounded";
 import ErrorOutlineRoundedIcon from "@mui/icons-material/ErrorOutlineRounded";
 import RefreshRoundedIcon from "@mui/icons-material/RefreshRounded";
+import StorageRoundedIcon from "@mui/icons-material/StorageRounded";
 import {
   Alert,
   Box,
@@ -12,6 +13,8 @@ import {
   Stack,
   Typography,
 } from "@mui/material";
+import { AnalysisStateBoundary } from "../analysis/AnalysisStateBoundary";
+import { StorageAnalysisOverview } from "../analysis/StorageAnalysisView";
 import { ScannerPanel } from "../scanner/ScannerPanel";
 import { useAppStatus } from "./useAppStatus";
 
@@ -42,6 +45,14 @@ export function DashboardPage() {
   return (
     <Stack spacing={3}>
       <ScannerPanel />
+
+      <AnalysisStateBoundary
+        emptyIcon={StorageRoundedIcon}
+        emptyTitle="No storage analysis yet"
+        emptyDescription="Scan a folder above to calculate total size, category breakdown, and largest items."
+      >
+        {(report) => <StorageAnalysisOverview key={report.scanId} analysis={report.analysis} />}
+      </AnalysisStateBoundary>
 
       <Paper variant="outlined" sx={{ p: { xs: 2, md: 3 } }}>
         <Stack spacing={2.5}>
@@ -143,21 +154,6 @@ export function DashboardPage() {
               <StatusField label="Command" value="get_app_status" />
             </Box>
           )}
-        </Stack>
-      </Paper>
-
-      <Paper variant="outlined" sx={{ p: { xs: 2, md: 3 } }}>
-        <Stack spacing={1.5}>
-          <Typography variant="h6">Milestone focus</Typography>
-          <Typography variant="body2" color="text.secondary">
-            The desktop shell, navigation, theme persistence, typed Rust command boundary, and
-            read-only filesystem scanner are implemented. Storage analysis begins in M3.
-          </Typography>
-          <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
-            <Chip size="small" color="primary" variant="outlined" label="M1 - Shell ready" />
-            <Chip size="small" color="primary" variant="outlined" label="M2 - Scanner ready" />
-            <Chip size="small" variant="outlined" label="M3 - Analysis planned" />
-          </Stack>
         </Stack>
       </Paper>
     </Stack>

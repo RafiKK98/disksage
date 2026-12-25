@@ -6,7 +6,7 @@ MUI. Rust owns filesystem and analysis logic while React handles presentation.
 The initial target platform is Windows 10/11 (x64). Linux support will be evaluated later
 and is not yet verified.
 
-This repository is currently at **M2 - Filesystem scanner**. The desktop shell, navigation, light/dark themes, typed Rust status command, and read-only filesystem scanner with native directory picking are implemented. Storage analysis, duplicate detection, cleanup, and history persistence are not implemented yet.
+This repository is currently at **M3 - Storage analysis and dashboard**. The desktop shell, navigation, light/dark themes, typed Rust status command, read-only filesystem scanner with native directory picking, and storage analysis dashboard are implemented. The dashboard presents total size and counts, category breakdown bars, top extensions, and searchable/sortable largest file and directory lists, with distinct complete, partial, cancelled, loading, empty, and error states. Duplicate detection, cleanup, and history persistence are not implemented yet.
 
 ## Prerequisites
 

@@ -6,29 +6,9 @@ import StopCircleRoundedIcon from "@mui/icons-material/StopCircleRounded";
 import WarningAmberRoundedIcon from "@mui/icons-material/WarningAmberRounded";
 import { Alert, Box, Button, Chip, LinearProgress, Paper, Stack, Typography } from "@mui/material";
 import type { ScanIssue, ScanIssueKind, ScanReport, ScanStatus } from "../../api/scanner";
+import { formatBytes, formatCount } from "../analysis/format";
 import type { ScannerRunState } from "./scannerContext";
 import { useScanner } from "./useScanner";
-
-function formatCount(value: number): string {
-  return value.toLocaleString("en-US");
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) {
-    return `${formatCount(bytes)} B`;
-  }
-
-  const units = ["KB", "MB", "GB", "TB", "PB"];
-  let value = bytes;
-  let unitIndex = -1;
-
-  do {
-    value /= 1024;
-    unitIndex += 1;
-  } while (value >= 1024 && unitIndex < units.length - 1);
-
-  return `${value.toFixed(1)} ${units[unitIndex]}`;
-}
 
 function formatDuration(milliseconds: number): string {
   if (milliseconds < 1000) {
