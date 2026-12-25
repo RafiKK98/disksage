@@ -65,7 +65,12 @@ describe("App", () => {
     expect(
       screen.getByRole("heading", { level: 2, name: "No duplicate groups yet" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Planned for M4")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Scan a folder from Overview to find duplicate files by size and BLAKE3 content hash.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Planned for M4")).not.toBeInTheDocument();
   });
 
   it("toggles and persists the theme preference", async () => {

@@ -16,7 +16,10 @@ pub fn run() {
             commands::status::get_app_status,
             commands::scanner::start_scan,
             commands::scanner::cancel_scan,
-            commands::scanner::get_scan_report
+            commands::scanner::get_scan_report,
+            commands::duplicates::start_duplicate_detection,
+            commands::duplicates::cancel_duplicate_detection,
+            commands::duplicates::get_duplicate_report
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

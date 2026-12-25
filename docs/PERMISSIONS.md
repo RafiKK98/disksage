@@ -12,6 +12,12 @@ DiskSage follows the principle of least privilege for the desktop boundary.
   - `start_scan`: initiates a background filesystem scan for a validated root path.
   - `cancel_scan`: requests cancellation of an active scan session.
   - `get_scan_report`: retrieves summary statistics and capped issue previews for a completed, partial, or cancelled scan.
+  - `start_duplicate_detection`: starts a background duplicate-detection job for an available completed, partial, or cancelled scan session.
+  - `cancel_duplicate_detection`: requests cancellation of an active duplicate-detection job.
+  - `get_duplicate_report`: retrieves the cached typed duplicate report for a scan session.
+
+Duplicate-detection commands operate only on scan entries cached by the scanner and do not
+grant any additional filesystem capability.
 
 Tauri capabilities gate core and plugin permissions. Application commands are a separate
 explicit boundary: a command must be registered in `invoke_handler` before the frontend can

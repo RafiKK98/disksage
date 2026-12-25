@@ -1,8 +1,66 @@
 # Progress
 
-## M3 - Storage analysis and dashboard
+## M4 - Duplicate Detection
 
 Status: implemented, verified, uncommitted. Awaiting review.
+
+### Included
+
+- Rust duplicate engine (`src-tauri/src/duplicate/engine.rs`, `src-tauri/src/models/duplicate.rs`):
+  - Groups captured file entries by size first and hashes only size groups with at least two candidate files.
+  - Streams BLAKE3 hashes through a bounded 64 KiB default buffer; a group requires at least two distinct physical files with matching size and content hash.
+  - Handles zero-byte duplicates, large/chunked files, multiple groups, same-size different-content files, deterministic ordering, and payload caps (`100` groups, `100` files per group, `50` issue previews) without losing summary totals.
+  - Validates and re-checks root boundaries, symlinks, and reparse points before hashing; skips linked entries and rejects linked roots.
+  - Detects files that vanish, become inaccessible, change size, change modification time after the scan, change while hashing, or are replaced at the same path while hashing. Changed, missing, and unreadable files are excluded and reported as typed issues instead of aborting the run.
+  - Supports BLAKE3 streaming cancellation and interval-based progress snapshots; cancelled reports preserve only groups confirmed from fully hashed candidates and never claim completion.
+  - Uses physical file identity (Unix `dev`/`ino`; Windows `GetFileInformationByHandle` through target-specific `windows-sys`) to reuse hashes for hard links, identify hard-linked entries, and compute reclaimable space from distinct physical files. Groups need at least two distinct physical files, so hard-link-only aliases to one physical file are not reported as duplicate storage.
+  - Cached per scan session in `ScanRegistry`: failed or missing scans are rejected; active jobs are isolated by scan ID and cancellation token; replacing a job cancels the previous worker; stale completions are rejected; evicting a scan cancels its duplicate work and drops its cached report.
+- Typed Tauri commands and events (`src-tauri/src/commands/duplicates.rs`):
+  - `start_duplicate_detection`, `cancel_duplicate_detection`, and `get_duplicate_report`.
+  - Dedicated background worker thread with panic recovery, cache-before-event ordering, and `duplicate-progress` / `duplicate-finished` events.
+- Frontend API and duplicate detection state (`src/api/duplicates.ts`, `src/features/duplicates/`):
+  - Runtime-validated duplicate report, group, file, issue, progress, event, and response contracts plus typed command wrappers and event listeners.
+  - `DuplicateDetectionProvider` automatically starts detection for completed, partial, and cancelled scans, forwards progress, presents cancellation state, loads the cached report on completion, and resets/cancels when the scanner becomes idle, scanning, or failed.
+  - `DuplicatesPage` provides idle/waiting/preparing/detecting/finished/error states, progress metrics, summary totals, source-scan warnings, issue previews, hard-link badges and estimates, truncation notices, file-name/path/hash search, sort key and direction controls, and visually separated group cards.
+  - No delete, move, or cleanup actions are exposed; cleanup remains deferred to M5.
+- Test coverage added:
+  - Rust: identical files with different names/paths, same-size different content, unique-size hashing avoidance, multiple groups, empty/zero-byte files, large chunked files, boundary-byte and same-size replacement changes, disappeared/changed/modified files, cancellation and progress, permission/missing classification, symlink/reparse boundaries, payload caps, hard-link accounting, session isolation, stale-worker rejection, eviction, and serialization (72 total Rust tests).
+  - Frontend: API parsing/validation and event payloads, provider auto-start/progress/cancellation/reset/race/error behavior, page rendering, progress/cancellation, summary/issue/hard-link/truncation presentation, search/sort interactions, and all empty/loading/partial/cancelled/failed states (76 total frontend tests across 11 files).
+
+### Architecture decisions
+
+- **Detect after scan capture, in Rust:** Duplicate detection is triggered from the completed/partial/cancelled scan report because it needs the captured size and path set. Rust owns candidate grouping, hashing, issue handling, and report persistence in memory; React validates and presents the typed result.
+- **Size-first and streaming:** Candidate grouping by size avoids hashing unique-size files, while BLAKE3 reads in bounded chunks to limit memory use and allow cancellation between chunks. Hard-link identity caching avoids re-reading the same physical file.
+- **Truthful incomplete states:** Duplicate results carry the source scan status, detection cancellation status, issue totals, and truncation metadata. The UI distinguishes cancelled detection, partial/cancelled source scans, skipped files, and failed detection rather than treating every result as a complete duplicate inventory.
+- **Hard links are reviewable but not double-counted:** Physical identity marks hard-linked entries for review and keeps reclaimable estimates conservative. A hard-link-only pair is not a duplicate group because deleting one path would not reclaim storage.
+
+### Commands run and results
+
+- `bun run format:check`: passed.
+- `bun run lint`: passed.
+- `bun run typecheck`: passed.
+- `bun run test`: 11 test files passed, 76 tests passed.
+- `bun run build`: passed (Vite production bundle generated successfully; Vite emitted the >500 kB chunk advisory to address during M7 hardening).
+- `cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check`: passed (verified in Docker CI).
+- `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings`: passed.
+- `cargo test --manifest-path src-tauri/Cargo.toml --all-targets`: 72 tests passed.
+- `docker compose run --rm ci`: passed in the Linux CI container, including 76 frontend tests and 72 Rust tests.
+- Manual Tauri verification through UI Automation against `C:\Users\USER\AppData\Local\Temp\opencode\disksage-m4-fixture`:
+  - Fixture: `8192`-byte identical `media/photo-a.bin` and `media/photo-b.bin`; `4096`-byte identical `docs/report.txt` and `archive/report-copy.txt`; `2048`-byte content shared by hard-linked `hardlinks/original.dat`/`hardlinks/alias.dat` plus independent `hardlinks/independent.dat`; zero-byte `empty/empty-a.txt` and `empty/empty-b.txt`; and same-size `1024`-byte `same-size/same-size-a.txt` and `same-size/same-size-b.txt` with different content.
+  - Selecting the fixture and running a scan auto-started duplicate detection and rendered **4 duplicate groups**, **14.0 KB estimated reclaimable space**, **10 of 11 candidate files hashed**, **30.0 KB hashed**, BLAKE3 group hashes, source/detection status chips, and two `Hard link` badges. Non-duplicate same-size files were excluded from groups, and no cleanup controls or post-completion cancel button were present.
+  - Verified search filtering to the photo group, clearing search, ascending reclaimable sort reordering zero-byte groups before the largest group, and returning to Overview with the M3 `32.0 KB` storage summary preserved. The hard-linked pair shared one physical-file hash (one path reused the cached result) and did not inflate reclaimable storage.
+  - Manual verification was performed on Windows 10/11; native Linux desktop behavior is not yet verified.
+
+### Known limitations
+
+- Cleanup workflows (M5) and scan-history persistence (M6) are intentionally not implemented yet; duplicate results are in memory for the current scan session and are not persisted across application restarts.
+- Group file lists, issues, and groups are bounded for IPC responsiveness (`100` groups, `100` files per group, `50` issue previews); totals and group counts remain accurate, while search and sort act on the loaded groups and their loaded files.
+- Duplicate detection runs automatically once after each successful scan; rerunning requires a new scan until a manual re-run control is added.
+- Hard-link-only aliases to one physical file are excluded from duplicate groups to avoid overstating reclaimable storage.
+
+## M3 - Storage analysis and dashboard
+
+Status: implemented, verified, and committed (`d3e697c`).
 
 ### Included
 
@@ -48,7 +106,7 @@ Status: implemented, verified, uncommitted. Awaiting review.
 
 ### Known limitations
 
-- Duplicate detection (M4), cleanup workflows (M5), and scan-history persistence (M6) are intentionally not implemented yet.
+- At M3 completion, duplicate detection (M4), cleanup workflows (M5), and scan-history persistence (M6) were not implemented yet; M4 is now covered above.
 - Analysis is held in memory for the completed scan session and is not persisted across application restarts until M6.
 - Manual desktop verification was performed on Windows 10/11; native Linux desktop behavior is not yet verified.
 - Extension categorization is a fixed built-in mapping; unrecognized and extensionless files are grouped safely under `other`.
