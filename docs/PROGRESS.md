@@ -1,5 +1,55 @@
 # Progress
 
+## M6 - SQLite persistence and scan history
+
+Status: implemented, verified.
+
+### Included
+
+- Rust SQLite storage and repository (`src-tauri/src/storage/`):
+  - Database initialization under the Tauri app data directory (`disksage.db`), never repository/CWD, with automatic connection configuration (`WAL` journal mode, `NORMAL` synchronous mode, foreign keys enabled, and 5-second busy timeout).
+  - Versioned schema migrations (`PRAGMA user_version = 1`) that correctly initialize fresh databases and preserve existing databases without silent resets or recreation on initialization failure.
+  - Repository methods (`HistoryStore`) using `rusqlite` to persist and query scan summaries, metadata, storage analysis, scan issues, duplicate reports, and cleanup reports.
+  - Generation-based optimistic versioning guards (`state_generation` / `generation`) ensuring concurrent or out-of-order duplicate/cleanup workers never overwrite newer records.
+- Scan lifecycle integration (`src-tauri/src/scanner/session.rs`, `src-tauri/src/commands/`):
+  - Automatic persistence of completed, partial, cancelled, and failed scans, duplicate detection reports, and cleanup outcomes.
+  - Thread-safe coordination between registry sessions, workers, and storage repositories.
+- Tauri history commands (`src-tauri/src/commands/history.rs`, `src-tauri/src/lib.rs`):
+  - `list_scan_history`: bounded pagination, folder/scan-id text search filtering, status filtering, and multi-field sorting (`started_desc`, `started_asc`, `total_bytes_desc`, `file_count_desc`).
+  - `get_scan_history_detail`: retrieves full stored scan summary, storage analysis, issues, duplicate report, and cleanup history.
+  - `clear_scan_history`: transactionally clears stored history with foreign key cascades while ensuring scanned files on disk are never modified.
+- Frontend history API and UI (`src/api/history.ts`, `src/features/history/HistoryPage.tsx`):
+  - Runtime-validated history API contracts, payload parsers, and typed Tauri command wrappers.
+  - Fully interactive Scan History page with search, status filtering, sort selection, responsive table, pagination, detail view, empty/loading/error states, and confirmation dialog for clearing history.
+- Test coverage added:
+  - Rust: database pragmas, migrations, repository CRUD, history pagination, sorting, filtering, cascade clearing, and session generation guards (94 total Rust tests).
+  - Frontend: history API parsing, page state rendering, search/filter/sort interactions, detail view, and confirmation flows (92 total frontend tests across 14 files).
+
+### Architecture decisions
+
+- **Local-first SQLite storage:** Storing history in SQLite under the Tauri app data directory provides persistent scan history across application restarts without requiring external servers or network access.
+- **Strict separation of storage layer:** The storage module (`src-tauri/src/storage/`) encapsulates SQLite connections, migrations, and SQL queries behind a clean `HistoryStore` repository interface.
+- **Non-blocking Tokio execution:** History commands run asynchronously on Tauri's blocking thread pool (`spawn_blocking`) to prevent UI freezes.
+- **Generation-guarded updates:** Monotonic state generations prevent stale or out-of-order background worker completions from overwriting newer database records.
+
+### Commands run and results
+
+- `bun run format:check`: passed.
+- `bun run lint`: passed.
+- `bun run typecheck`: passed.
+- `bun run test`: 14 test files passed, 92 tests passed.
+- `bun run build`: passed (Vite production bundle generated successfully).
+- `cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check`: passed.
+- `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings`: passed.
+- `cargo test --manifest-path src-tauri/Cargo.toml --all-targets`: 94 tests passed.
+- `docker compose run --rm ci`: passed in the Linux CI container, including 92 frontend tests and 94 Rust tests.
+- Manual verification: verified application restart persistence of scans, duplicate detection reports, and cleanup history, and confirmed clearing history does not modify files on disk.
+
+### Known limitations
+
+- History detail view provides read-only review and comparison of stored scan sessions; restarting or restoring a historical scan session into the live scanner is not supported.
+- Stored history size grows with the number of completed scans; clearing history is supported through the UI.
+
 ## M5 - Safe cleanup workflow
 
 Status: implemented, verified, uncommitted. Awaiting review.

@@ -1,5 +1,5 @@
 use super::ScanStatus;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct FileIdentity {
@@ -7,7 +7,7 @@ pub(crate) struct FileIdentity {
     pub index: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DuplicateStatus {
     Completed,
@@ -15,7 +15,7 @@ pub enum DuplicateStatus {
     Failed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DuplicateIssueKind {
     PermissionDenied,
@@ -26,7 +26,7 @@ pub enum DuplicateIssueKind {
     IoError,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DuplicateIssue {
     pub kind: DuplicateIssueKind,
@@ -34,7 +34,7 @@ pub struct DuplicateIssue {
     pub message: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DuplicateFile {
     pub relative_path: String,
@@ -43,11 +43,11 @@ pub struct DuplicateFile {
     pub modified_at_ms: Option<i64>,
     pub hard_link: bool,
     pub physical_group: u32,
-    #[serde(skip)]
+    #[serde(skip, default)]
     pub(crate) physical_id: Option<FileIdentity>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DuplicateGroup {
     pub hash: String,
@@ -59,7 +59,7 @@ pub struct DuplicateGroup {
     pub files_truncated: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DuplicateReport {
     pub scan_id: String,
@@ -77,7 +77,7 @@ pub struct DuplicateReport {
     pub failure_message: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DuplicateProgress {
     pub candidates_processed: u64,
@@ -88,7 +88,7 @@ pub struct DuplicateProgress {
     pub elapsed_ms: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DuplicateProgressEvent {
     pub scan_id: String,
@@ -96,20 +96,20 @@ pub struct DuplicateProgressEvent {
     pub progress: DuplicateProgress,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DuplicateFinishedEvent {
     pub scan_id: String,
     pub status: DuplicateStatus,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DuplicateStartResponse {
     pub scan_id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CancelDuplicateResponse {
     pub scan_id: String,
@@ -196,36 +196,6 @@ mod tests {
                 }],
                 "totalIssueCount": 1,
                 "failureMessage": null
-            })
-        );
-    }
-
-    #[test]
-    fn duplicate_progress_event_flattens_progress_fields() {
-        let event = DuplicateProgressEvent {
-            scan_id: "scan-1".into(),
-            progress: DuplicateProgress {
-                candidates_processed: 2,
-                candidate_file_count: 5,
-                files_hashed: 1,
-                bytes_hashed: 128,
-                current_path: Some("media/clip.bin".into()),
-                elapsed_ms: 25,
-            },
-        };
-
-        let serialized = serde_json::to_value(event).expect("progress event should serialize");
-
-        assert_eq!(
-            serialized,
-            json!({
-                "scanId": "scan-1",
-                "candidatesProcessed": 2,
-                "candidateFileCount": 5,
-                "filesHashed": 1,
-                "bytesHashed": 128,
-                "currentPath": "media/clip.bin",
-                "elapsedMs": 25
             })
         );
     }

@@ -18,6 +18,9 @@ DiskSage follows the principle of least privilege for the desktop boundary.
   - `start_cleanup`: validates explicitly selected duplicate files against the cached duplicate report and moves them to the operating system trash after the user confirms cleanup.
   - `cancel_cleanup`: requests cancellation of an active cleanup job; already processed files remain in the system trash and unprocessed files are left in place.
   - `get_cleanup_result`: retrieves the typed per-file cleanup result for a scan session.
+  - `list_scan_history`: queries persisted scan history with pagination, search filtering, status filtering, and sorting.
+  - `get_scan_history_detail`: retrieves the full persisted scan detail, including storage analysis, duplicate report, and cleanup outcomes.
+  - `clear_scan_history`: deletes all persisted scan history records.
 
 Duplicate-detection commands operate only on scan entries cached by the scanner and do not
 grant any additional filesystem capability.

@@ -2,6 +2,7 @@ mod analysis;
 mod app_status;
 mod cleanup;
 mod duplicate;
+mod history;
 mod scan;
 
 pub use analysis::{
@@ -18,6 +19,10 @@ pub use duplicate::{
     CancelDuplicateResponse, DuplicateFile, DuplicateFinishedEvent, DuplicateGroup, DuplicateIssue,
     DuplicateIssueKind, DuplicateProgress, DuplicateProgressEvent, DuplicateReport,
     DuplicateStartResponse, DuplicateStatus,
+};
+pub use history::{
+    ClearHistoryResponse, HistoryListQuery, HistoryScanItem, HistorySort, ScanHistoryDetail,
+    ScanHistoryPage,
 };
 pub use scan::{
     CancelScanResponse, ScanEntry, ScanEntryKind, ScanFinishedEvent, ScanIssue, ScanIssueKind,
