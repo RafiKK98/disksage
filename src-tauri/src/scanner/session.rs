@@ -1,10 +1,15 @@
-use crate::models::{DuplicateReport, ScanReport, ScanResult, ScanStatus, StorageAnalysis};
+use crate::models::{
+    CleanupReport, CleanupTarget, DuplicateReport, ScanReport, ScanResult, ScanStatus,
+    StorageAnalysis,
+};
+use crate::operations::{CleanupPlan, build_cleanup_cache_update, build_cleanup_plan};
 use crate::scanner::cancellation::CancellationToken;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 const MAX_COMPLETED_SESSIONS: usize = 4;
+const MAX_CLEANUP_RESULTS: usize = 8;
 
 #[derive(Clone)]
 pub struct ScanRegistry {
@@ -28,6 +33,28 @@ struct RegistryState {
     completed_order: VecDeque<String>,
     duplicate_active: HashMap<String, Arc<CancellationToken>>,
     duplicate_reports: HashMap<String, Arc<DuplicateReport>>,
+    cleanup_active: HashMap<String, ActiveCleanup>,
+    cleanup_target_locks: HashMap<String, String>,
+    cleanup_results: HashMap<String, Arc<CleanupReport>>,
+    cleanup_results_order: VecDeque<String>,
+}
+
+struct ActiveCleanup {
+    cleanup_id: String,
+    cancellation: Arc<CancellationToken>,
+    target_keys: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DuplicateStartError {
+    Unavailable,
+    CleanupInProgress,
+}
+
+#[derive(Debug)]
+pub struct CleanupRegistration {
+    pub plan: CleanupPlan,
+    pub cancellation: Arc<CancellationToken>,
 }
 
 impl Default for ScanRegistry {
@@ -97,6 +124,9 @@ impl ScanRegistry {
                 if let Some(cancellation) = state.duplicate_active.remove(&oldest) {
                     cancellation.cancel();
                 }
+                if let Some(cleanup) = state.cleanup_active.get(&oldest) {
+                    cleanup.cancellation.cancel();
+                }
                 drop(state.duplicate_reports.remove(&oldest));
             }
         }
@@ -118,11 +148,18 @@ impl ScanRegistry {
     pub fn begin_duplicate_detection(
         &self,
         scan_id: &str,
-    ) -> Option<(Arc<ScanResult>, Arc<CancellationToken>)> {
+    ) -> Result<(Arc<ScanResult>, Arc<CancellationToken>), DuplicateStartError> {
         let mut state = lock_state(&self.inner.state);
-        let completed = state.completed.get(scan_id)?.clone();
+        let completed = state
+            .completed
+            .get(scan_id)
+            .cloned()
+            .ok_or(DuplicateStartError::Unavailable)?;
         if completed.result.summary.status == ScanStatus::Failed {
-            return None;
+            return Err(DuplicateStartError::Unavailable);
+        }
+        if state.cleanup_active.contains_key(scan_id) {
+            return Err(DuplicateStartError::CleanupInProgress);
         }
 
         let cancellation = Arc::new(CancellationToken::new());
@@ -133,7 +170,7 @@ impl ScanRegistry {
             previous.cancel();
         }
         drop(state.duplicate_reports.remove(scan_id));
-        Some((Arc::clone(&completed.result), cancellation))
+        Ok((Arc::clone(&completed.result), cancellation))
     }
 
     pub fn cancel_duplicate_detection(&self, scan_id: &str) -> bool {
@@ -184,6 +221,178 @@ impl ScanRegistry {
         let report = {
             let state = lock_state(&self.inner.state);
             state.duplicate_reports.get(scan_id).cloned()?
+        };
+
+        Some((*report).clone())
+    }
+
+    pub fn cleanup_in_progress(&self, scan_id: &str) -> bool {
+        lock_state(&self.inner.state)
+            .cleanup_active
+            .contains_key(scan_id)
+    }
+
+    pub fn begin_cleanup(
+        &self,
+        scan_id: &str,
+        targets: &[CleanupTarget],
+    ) -> Result<CleanupRegistration, String> {
+        let mut state = lock_state(&self.inner.state);
+        if state.cleanup_active.contains_key(scan_id) {
+            return Err("A cleanup is already running for this scan.".into());
+        }
+        if state.duplicate_active.contains_key(scan_id) {
+            return Err(
+                "Duplicate detection is currently running for this scan. Wait for it to finish before cleaning up files."
+                    .into(),
+            );
+        }
+        let completed = state
+            .completed
+            .get(scan_id)
+            .cloned()
+            .ok_or_else(|| "Cleanup requires an available, successful scan.".to_string())?;
+        let duplicate_report = state
+            .duplicate_reports
+            .get(scan_id)
+            .cloned()
+            .ok_or_else(|| "Run duplicate detection before cleaning up files.".to_string())?;
+        let cleanup_id = format!(
+            "cleanup-{}",
+            self.inner.next_id.fetch_add(1, Ordering::SeqCst)
+        );
+        let plan = build_cleanup_plan(
+            cleanup_id.clone(),
+            scan_id,
+            &completed.result,
+            &duplicate_report,
+            targets,
+        )?;
+        let target_keys = plan.target_lock_keys();
+        for key in &target_keys {
+            if state.cleanup_target_locks.contains_key(key) {
+                return Err(
+                    "One or more selected files are already being cleaned up by another task."
+                        .into(),
+                );
+            }
+        }
+
+        let cancellation = Arc::new(CancellationToken::new());
+        state.cleanup_active.insert(
+            scan_id.to_string(),
+            ActiveCleanup {
+                cleanup_id: cleanup_id.clone(),
+                cancellation: Arc::clone(&cancellation),
+                target_keys: target_keys.clone(),
+            },
+        );
+        for key in target_keys {
+            state.cleanup_target_locks.insert(key, cleanup_id.clone());
+        }
+
+        Ok(CleanupRegistration { plan, cancellation })
+    }
+
+    pub fn cancel_cleanup(&self, cleanup_id: &str) -> bool {
+        let state = lock_state(&self.inner.state);
+        let Some(active) = state
+            .cleanup_active
+            .values()
+            .find(|active| active.cleanup_id == cleanup_id)
+        else {
+            return false;
+        };
+        active.cancellation.cancel();
+        true
+    }
+
+    pub fn abort_cleanup(&self, cleanup_id: &str) {
+        let mut state = lock_state(&self.inner.state);
+        let Some(scan_id) = state
+            .cleanup_active
+            .iter()
+            .find(|(_, active)| active.cleanup_id == cleanup_id)
+            .map(|(scan_id, _)| scan_id.clone())
+        else {
+            return;
+        };
+        if let Some(active) = state.cleanup_active.remove(&scan_id) {
+            for key in active.target_keys {
+                if state
+                    .cleanup_target_locks
+                    .get(&key)
+                    .is_some_and(|locked_by| locked_by == cleanup_id)
+                {
+                    state.cleanup_target_locks.remove(&key);
+                }
+            }
+        }
+    }
+
+    pub fn complete_cleanup(&self, cleanup_id: &str, report: CleanupReport) -> bool {
+        let mut state = lock_state(&self.inner.state);
+        let Some(scan_id) = state
+            .cleanup_active
+            .iter()
+            .find(|(_, active)| active.cleanup_id == cleanup_id)
+            .map(|(scan_id, _)| scan_id.clone())
+        else {
+            return false;
+        };
+        let Some(active) = state.cleanup_active.remove(&scan_id) else {
+            return false;
+        };
+        for key in active.target_keys {
+            if state
+                .cleanup_target_locks
+                .get(&key)
+                .is_some_and(|locked_by| locked_by == cleanup_id)
+            {
+                state.cleanup_target_locks.remove(&key);
+            }
+        }
+
+        let caches = state
+            .completed
+            .get(&scan_id)
+            .cloned()
+            .zip(state.duplicate_reports.get(&scan_id).cloned());
+        if let Some((completed, duplicate_report)) = caches {
+            let update = build_cleanup_cache_update(&completed.result, &duplicate_report, &report);
+            state.completed.insert(
+                scan_id.clone(),
+                Arc::new(CompletedScan {
+                    result: Arc::new(update.scan_result),
+                    analysis: Arc::new(update.analysis),
+                }),
+            );
+            state
+                .duplicate_reports
+                .insert(scan_id, Arc::new(update.duplicate_report));
+        }
+
+        let inserted = state
+            .cleanup_results
+            .insert(cleanup_id.to_string(), Arc::new(report))
+            .is_none();
+        if inserted {
+            state
+                .cleanup_results_order
+                .push_back(cleanup_id.to_string());
+        }
+        while state.cleanup_results_order.len() > MAX_CLEANUP_RESULTS {
+            if let Some(oldest) = state.cleanup_results_order.pop_front() {
+                state.cleanup_results.remove(&oldest);
+            }
+        }
+        true
+    }
+
+    pub fn get_cleanup_result(&self, cleanup_id: &str) -> Option<CleanupReport> {
+        let report = {
+            let state = lock_state(&self.inner.state);
+            state.cleanup_results.get(cleanup_id).cloned()?
         };
 
         Some((*report).clone())
@@ -358,11 +567,17 @@ mod tests {
     #[test]
     fn duplicate_detection_rejects_missing_or_failed_scans() {
         let registry = ScanRegistry::new();
-        assert!(registry.begin_duplicate_detection("unknown-scan").is_none());
+        assert_eq!(
+            registry.begin_duplicate_detection("unknown-scan").err(),
+            Some(DuplicateStartError::Unavailable)
+        );
 
         let (failed_id, _token) = registry.create_session();
         complete_failed(&registry, &failed_id);
-        assert!(registry.begin_duplicate_detection(&failed_id).is_none());
+        assert_eq!(
+            registry.begin_duplicate_detection(&failed_id).err(),
+            Some(DuplicateStartError::Unavailable)
+        );
     }
 
     #[test]
@@ -501,3 +716,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "session_cleanup_tests.rs"]
+mod cleanup_tests;

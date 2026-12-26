@@ -16,6 +16,7 @@ export type DuplicateRunState =
 export interface DuplicatesController {
   state: DuplicateRunState;
   cancelDetection: () => Promise<void>;
+  refreshReport: (scanId: string) => Promise<boolean>;
 }
 
 export const DuplicateDetectionContext = createContext<DuplicatesController | null>(null);

@@ -1,3 +1,4 @@
+import { CleanupProvider } from "../features/cleanup/CleanupProvider";
 import { DuplicateDetectionProvider } from "../features/duplicates/DuplicateDetectionProvider";
 import { ScannerProvider } from "../features/scanner/ScannerProvider";
 import { ThemeModeProvider } from "../theme/ThemeModeProvider";
@@ -8,7 +9,9 @@ function App() {
     <ThemeModeProvider>
       <ScannerProvider>
         <DuplicateDetectionProvider>
-          <AppShell />
+          <CleanupProvider>
+            <AppShell />
+          </CleanupProvider>
         </DuplicateDetectionProvider>
       </ScannerProvider>
     </ThemeModeProvider>

@@ -35,6 +35,7 @@ function reportPayload() {
             sizeBytes: 4096,
             modifiedAtMs: 1_700_000_000_000,
             hardLink: true,
+            physicalGroup: 0,
           },
           {
             relativePath: "archive/report-copy.pdf",
@@ -42,6 +43,7 @@ function reportPayload() {
             sizeBytes: 4096,
             modifiedAtMs: null,
             hardLink: false,
+            physicalGroup: 1,
           },
         ],
         reclaimableBytes: 4096,
@@ -97,6 +99,7 @@ describe("duplicates api", () => {
     expect(report.scanStatus).toBe("partial");
     expect(report.groups[0].physicalFileCount).toBe(2);
     expect(report.groups[0].files[0].hardLink).toBe(true);
+    expect(report.groups[0].files[0].physicalGroup).toBe(0);
     expect(report.groups[0].filesTruncated).toBe(true);
     expect(report.groupsTruncated).toBe(true);
     expect(report.totalIssueCount).toBe(2);

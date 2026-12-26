@@ -1,8 +1,79 @@
 # Progress
 
-## M4 - Duplicate Detection
+## M5 - Safe cleanup workflow
 
 Status: implemented, verified, uncommitted. Awaiting review.
+
+### Included
+
+- Rust cleanup models and planning (`src-tauri/src/models/cleanup.rs`, `src-tauri/src/operations/cleanup.rs`):
+  - Typed cleanup targets, progress events, outcomes, statuses (`completed`, `partial`, `cancelled`, `failed`), failure reasons, and report payloads with camelCase/snake_case serialization.
+  - Shared physical-file identity and baseline metadata in duplicate models/engine (`FileIdentity`, `physical_group`) support keeper and hard-link-aware cleanup validation.
+  - Validates targets against a completed cached duplicate report: duplicate targets, unknown groups/files, traversal paths, paths outside the scan root, missing paths, changed identity/metadata, links/junctions/reparse points, unsupported entries, missing/unsupported keepers, and `MAX_CLEANUP_TARGETS = 500`.
+  - Revalidates every target path, file identity, metadata, and retained copy immediately before moving it; rejects a target replaced by a link/reparse point or file and preserves the last unchanged copy.
+  - Moves only regular files to the system trash. Pipeline stages: validate target, ensure keeper, call trash backend, record structured per-file `trashed`/`failed`/`cancelled` outcome with message and reclaimable space, and contain per-target backend panics.
+  - Hard-link-aware reclaim accounting counts a physical file only when all observed hard links are trashed. Truncated duplicate groups conservatively understate or avoid duplicate counts rather than overstating remaining duplicates.
+  - Cancellation stops before the next target; already processed files remain trashed, skipped targets are reported as cancelled, and partial/failed outcomes are never reported as complete success.
+  - Successful cleanup updates cached scan entries and duplicate reports, recomputes analysis and duplicate summaries, and leaves reports unchanged when no target was trashed.
+- Trash-only backend abstraction (`src-tauri/src/operations/trash.rs`):
+  - `TrashBackend` trait with `SystemTrashBackend` and typed `TrashErrorKind` mapping (`unavailable`, `permission_denied`, `missing`, `failed`).
+  - Windows uses the Shell `IFileOperation` recycle-bin API with `FOFX_RECYCLEONDELETE`, error suppression, no fallback to permanent deletion, and post-operation source-path verification. Manual testing exposed a Windows metadata-read failure in `junkyard` 0.1.0 after the file had been recycled, so Windows now uses the Shell recycle API directly and does not depend on that metadata step.
+  - Non-Windows builds use maintained `junkyard = "0.1.0"` behind the same trait. Automated tests use a fake `TrashBackend`.
+- Session and worker lifecycle (`src-tauri/src/scanner/session.rs`, `src-tauri/src/scanner/cancellation.rs`, `src-tauri/src/commands/cleanup.rs`, `src-tauri/src/lib.rs`):
+  - Registered commands: `start_cleanup`, `cancel_cleanup`, `get_cleanup_result`; events: `cleanup-progress` and `cleanup-finished`.
+  - Active cleanup lock, target-overlap locking, interlock with duplicate detection, cancellation token, bounded result retention (`MAX_CLEANUP_RESULTS = 8`), completed-session eviction (`MAX_COMPLETED_SESSIONS = 4`), stale-worker rejection, and panic containment.
+  - Cleanup work runs off the async runtime worker; failures do not corrupt cached reports.
+- Frontend cleanup API, state, and UI (`src/api/cleanup.ts`, `src/features/cleanup/`, `src/features/duplicates/`):
+  - Runtime-validated cleanup types, events, reports, and command wrappers; strict payload parsing and report-count consistency checks.
+  - `CleanupProvider` subscribes before starting, buffers early `cleanup-progress`/`cleanup-finished` events until the cleanup ID is known, validates start responses, defensively cancels mismatched responses, tracks running/finishing/cancellation/error state, fetches the final report, and refreshes both scanner and duplicate caches. Refresh failures are reported as warnings instead of fabricated success.
+  - Duplicate groups require explicit file selection; the final unselected copy in each group is disabled and marked `Kept copy`. Selected files show `Selected for trash`; other unselected files show `Retained`.
+  - Selection summary previews selected files, groups, selected size, and estimated space freed, with hard-link/truncation caveats and the 500-target limit.
+  - Confirmation dialog lists every selected file and states that files move only to OS trash, at least one unchanged copy stays retained, and DiskSage never permanently deletes or falls back. Cleanup cannot start without confirmation.
+  - Progress UI shows processed/trashed/failed/skipped counts, current path, elapsed time, cancellation state, and cancel control.
+  - Finished UI distinguishes completed, partially completed, cancelled, and failed runs; shows selected size, confirmed reclaimable space, hard-link note, refresh warning, per-file outcome list with failure reasons and freed-space chips, and `Dismiss result`.
+  - Scanner and duplicate providers expose `refreshReport`, and selection state resets on scan changes and clears only after a successful start.
+- Test coverage added:
+  - Rust: cleanup model serialization, target validation, traversal/root/group/keeper rejection, stale identity/metadata, symlink and directory-link rejection, hard-link accounting, truncated-group conservative updates, cancellation, partial failures, panic containment, cache recomputation, session locks/eviction/stale completion, and bounded cleanup results (94 total Rust tests).
+  - Frontend: cleanup API/event parser validation, selection/hard-link/truncation summary calculations, provider subscription ordering/early events/defensive cancellation/cancel errors/refresh warnings, selection/keeper/confirmation/start/clear behavior, progress/cancel UI, partial-safe outcome display, dismissal, cleanup errors, and refreshed empty reports (92 total frontend tests across 14 files).
+
+### Architecture decisions
+
+- **Rust owns trust and mutations:** The frontend sends only selected cleanup targets and presentation state. Rust revalidates them against the cached scan and duplicate baselines immediately before cleanup and owns all trash calls, cache updates, and per-file outcomes.
+- **OS trash only, no permanent fallback:** The backend rejects unsupported targets rather than deleting them another way. Windows uses `IFileOperation` with `FOFX_RECYCLEONDELETE` and verifies the source path moved; non-Windows uses `junkyard`. A failure is surfaced as a failure even though a previous successful trash operation cannot be rolled back automatically.
+- **Last-copy and hard-link invariants:** The UI prevents selecting a lone keeper and the backend re-checks keeper availability/identity. Reclaim estimates and confirmed totals count each physical file once and only when observed links are moved.
+- **Conservative cache reconciliation:** Caches are updated only from confirmed trashed outcomes. Truncated groups are understated rather than overstating remaining duplicates; refresh warnings are surfaced if the UI cannot reload updated reports.
+- **Bounded, cancellable work:** Cleanup targets are capped at 500, stored cleanup results are bounded, workers are isolated from the async runtime, and cancellation skips remaining targets while preserving confirmed outcomes.
+
+### Commands run and results
+
+- `bun run format:check`: passed.
+- `bun run lint`: passed.
+- `bun run typecheck`: passed.
+- `bun run test`: 14 test files passed, 92 tests passed.
+- `bun run build`: passed (Vite production bundle generated; Vite emitted the existing >500 kB chunk advisory to address during M7 hardening).
+- `cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check`: passed.
+- `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings`: passed.
+- `cargo test --manifest-path src-tauri/Cargo.toml --all-targets`: 94 tests passed.
+- `docker compose run --rm ci`: passed in the Linux CI container, including 92 frontend tests and 94 Rust tests.
+- Manual Tauri verification through UI Automation against `C:\Users\USER\AppData\Local\Temp\opencode\disksage-m5-fixture`:
+  - Fixture: two identical `16384`-byte files, `pairs/cleanup-a.bin` and `pairs/cleanup-b.bin` (SHA-256 `E6494C86814963A758F59BF832E78DF26F8415657CDF64BD2EB1A3E18721BCC9`).
+  - Verified baseline duplicate group, `16.0 KB` estimated reclaimable space, explicit selection of `cleanup-a.bin`, disabled `cleanup-b.bin` with `Kept copy`, `Selected for trash` indicator, and selection preview showing 1 file / `16.0 KB`.
+  - Verified confirmation dialog listed only the selected file and safe trash-only copy, then confirmed `Move 1 file to trash`.
+  - Verified `Cleanup completed`, `1 file moved to the system trash.`, per-file `Moved to trash` / `Frees 16.0 KB`, refreshed duplicate summary with `0` groups, `0 B` estimated reclaimable, `No duplicate files found`, and Overview refreshed to `16.0 KB`.
+  - Verified `cleanup-a.bin` left the original path, retained `cleanup-b.bin` SHA-256 was unchanged, and the Windows Recycle Bin contained a newly created `$I` metadata item referencing the original target path with a matching `$R` data payload hash. The test fixture and test Recycle Bin item were removed after verification.
+  - Manual verification covered the successful trash workflow on Windows 10/11; cancellation, partial failures, stale targets, hard-link accounting, and error UI paths are covered by automated tests. Native Linux/macOS desktop trash behavior was not manually verified.
+
+### Known limitations
+
+- Actual trash availability depends on the OS and filesystem; when the OS cannot recycle a file, cleanup fails safely instead of permanently deleting it. Network filesystems or volumes without a recycle bin may reject cleanup.
+- `junkyard` is used only on non-Windows targets; native Linux/macOS trash behavior was compiled in Linux CI but not launched or manually verified.
+- Cleanup results and history remain in memory for the current application session; persistent scan/cleanup history is deferred to M6. The most recent 8 cleanup results are retained in the scan registry.
+- The UI does not provide restore-from-trash or empty-trash actions; users recover or remove trashed files through the operating system.
+- Manual Windows desktop verification was performed through UI Automation for the primary cleanup path; additional interactive edge cases remain covered by automated tests.
+
+## M4 - Duplicate Detection
+
+Status: implemented, verified, and committed (`c9cc4ea`).
 
 ### Included
 
@@ -53,7 +124,7 @@ Status: implemented, verified, uncommitted. Awaiting review.
 
 ### Known limitations
 
-- Cleanup workflows (M5) and scan-history persistence (M6) are intentionally not implemented yet; duplicate results are in memory for the current scan session and are not persisted across application restarts.
+- At M4 completion, cleanup workflows (M5) and scan-history persistence (M6) were not implemented yet; M5 is now covered above. Duplicate results are in memory for the current scan session and are not persisted across application restarts.
 - Group file lists, issues, and groups are bounded for IPC responsiveness (`100` groups, `100` files per group, `50` issue previews); totals and group counts remain accurate, while search and sort act on the loaded groups and their loaded files.
 - Duplicate detection runs automatically once after each successful scan; rerunning requires a new scan until a manual re-run control is added.
 - Hard-link-only aliases to one physical file are excluded from duplicate groups to avoid overstating reclaimable storage.

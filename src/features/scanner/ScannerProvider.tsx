@@ -9,6 +9,7 @@ import {
   startScan,
   type ScanFinishedEvent,
   type ScanProgress,
+  type ScanReport,
   type ScanProgressEvent,
 } from "../../api/scanner";
 import { TauriCommandError } from "../../api/tauri";
@@ -353,6 +354,39 @@ export function ScannerProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const refreshReportAction = useCallback(async (scanId: string): Promise<ScanReport | null> => {
+    if (scanId.trim().length === 0) {
+      return null;
+    }
+
+    try {
+      const report = await fetchScanReport(scanId);
+      if (!mountedRef.current || report.scanId !== scanId) {
+        return null;
+      }
+      const reportStatus = report.summary.status;
+      if (reportStatus === "failed") {
+        return null;
+      }
+      const resultStatus: "completed" | "partial" | "cancelled" = reportStatus;
+
+      setState((current) => {
+        if (
+          (current.status === "completed" ||
+            current.status === "partial" ||
+            current.status === "cancelled") &&
+          current.result.scanId === scanId
+        ) {
+          return { status: resultStatus, result: report };
+        }
+        return current;
+      });
+      return report;
+    } catch {
+      return null;
+    }
+  }, []);
+
   return (
     <ScannerContext.Provider
       value={{
@@ -361,6 +395,7 @@ export function ScannerProvider({ children }: { children: ReactNode }) {
         chooseFolder,
         startScan: startScanAction,
         cancelScan: cancelScanAction,
+        refreshReport: refreshReportAction,
       }}
     >
       {children}

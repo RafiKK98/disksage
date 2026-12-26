@@ -4,7 +4,7 @@ use crate::models::{
     CancelDuplicateResponse, DuplicateFinishedEvent, DuplicateProgressEvent, DuplicateReport,
     DuplicateStartResponse,
 };
-use crate::scanner::ScanRegistry;
+use crate::scanner::{DuplicateStartError, ScanRegistry};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 use std::thread;
@@ -23,11 +23,19 @@ pub fn start_duplicate_detection(
         return Err(AppError::invalid_request("A scan identifier is required."));
     }
 
-    let (result, cancellation) = registry
-        .begin_duplicate_detection(&scan_id)
-        .ok_or_else(|| {
-            AppError::invalid_request("Duplicate detection requires an available, successful scan.")
-        })?;
+    let (result, cancellation) = match registry.begin_duplicate_detection(&scan_id) {
+        Ok(started) => started,
+        Err(DuplicateStartError::CleanupInProgress) => {
+            return Err(AppError::invalid_request(
+                "A cleanup is currently running for this scan. Wait for it to finish before scanning for duplicates again.",
+            ));
+        }
+        Err(DuplicateStartError::Unavailable) => {
+            return Err(AppError::invalid_request(
+                "Duplicate detection requires an available, successful scan.",
+            ));
+        }
+    };
     let scan_status = result.summary.status;
     let registry_handle = registry.inner().clone();
     let thread_scan_id = scan_id.clone();

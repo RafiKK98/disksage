@@ -1,6 +1,12 @@
 use super::ScanStatus;
 use serde::Serialize;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct FileIdentity {
+    pub volume: u64,
+    pub index: u64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DuplicateStatus {
@@ -36,6 +42,9 @@ pub struct DuplicateFile {
     pub size_bytes: u64,
     pub modified_at_ms: Option<i64>,
     pub hard_link: bool,
+    pub physical_group: u32,
+    #[serde(skip)]
+    pub(crate) physical_id: Option<FileIdentity>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -129,6 +138,8 @@ mod tests {
                     size_bytes: 4096,
                     modified_at_ms: Some(1_700_000_000_000),
                     hard_link: true,
+                    physical_group: 1,
+                    physical_id: None,
                 }],
                 reclaimable_bytes: 4096,
                 files_truncated: false,
@@ -166,7 +177,8 @@ mod tests {
                         "name": "report.pdf",
                         "sizeBytes": 4096,
                         "modifiedAtMs": 1_700_000_000_000_i64,
-                        "hardLink": true
+                        "hardLink": true,
+                        "physicalGroup": 1
                     }],
                     "reclaimableBytes": 4096,
                     "filesTruncated": false

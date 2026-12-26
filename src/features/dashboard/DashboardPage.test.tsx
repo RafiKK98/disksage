@@ -132,6 +132,7 @@ describe("DashboardPage", () => {
       chooseFolder: vi.fn(async () => undefined),
       startScan: vi.fn(async () => undefined),
       cancelScan: vi.fn(async () => undefined),
+      refreshReport: vi.fn(async () => null),
     };
 
     render(

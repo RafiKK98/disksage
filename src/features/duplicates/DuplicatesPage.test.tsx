@@ -1,8 +1,11 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { CleanupReport } from "../../api/cleanup";
 import type { DuplicateGroup, DuplicateReport } from "../../api/duplicates";
 import type { ScanReport, ScanStatus } from "../../api/scanner";
+import type { CleanupController, CleanupRunState } from "../cleanup/cleanupContext";
+import { useCleanup } from "../cleanup/useCleanup";
 import type { ScannerRunState } from "../scanner/scannerContext";
 import { useScanner } from "../scanner/useScanner";
 import { DuplicatesPage } from "./DuplicatesPage";
@@ -17,8 +20,13 @@ vi.mock("./useDuplicates", () => ({
   useDuplicates: vi.fn(),
 }));
 
+vi.mock("../cleanup/useCleanup", () => ({
+  useCleanup: vi.fn(),
+}));
+
 const useScannerMock = vi.mocked(useScanner);
 const useDuplicatesMock = vi.mocked(useDuplicates);
+const useCleanupMock = vi.mocked(useCleanup);
 
 function scanReport(status: ScanStatus = "completed", warningCount = 0): ScanReport {
   return {
@@ -67,6 +75,7 @@ function mockScanner(state: ScannerRunState) {
     chooseFolder: noop,
     startScan: noop,
     cancelScan: noop,
+    refreshReport: vi.fn(async () => null),
   });
 }
 
@@ -74,7 +83,11 @@ function mockDuplicates(
   state: DuplicateRunState,
   cancelDetection: () => Promise<void> = vi.fn(async () => undefined),
 ) {
-  useDuplicatesMock.mockReturnValue({ state, cancelDetection });
+  useDuplicatesMock.mockReturnValue({
+    state,
+    cancelDetection,
+    refreshReport: vi.fn(async () => true),
+  });
   return cancelDetection;
 }
 
@@ -91,6 +104,7 @@ function bigGroup(): DuplicateGroup {
         sizeBytes: 8192,
         modifiedAtMs: 1_700_000_000_000,
         hardLink: true,
+        physicalGroup: 0,
       },
       {
         relativePath: "archive/big-c.bin",
@@ -98,6 +112,7 @@ function bigGroup(): DuplicateGroup {
         sizeBytes: 8192,
         modifiedAtMs: null,
         hardLink: false,
+        physicalGroup: 1,
       },
     ],
     reclaimableBytes: 8192,
@@ -111,12 +126,13 @@ function smallGroup(): DuplicateGroup {
     sizeBytes: 1024,
     fileCount: 4,
     physicalFileCount: 4,
-    files: ["small-a.bin", "small-b.bin", "small-c.bin", "small-d.bin"].map((name) => ({
+    files: ["small-a.bin", "small-b.bin", "small-c.bin", "small-d.bin"].map((name, index) => ({
       relativePath: `notes/${name}`,
       name,
       sizeBytes: 1024,
       modifiedAtMs: null,
       hardLink: false,
+      physicalGroup: index,
     })),
     reclaimableBytes: 3072,
     filesTruncated: false,
@@ -163,13 +179,169 @@ function populatedReport(overrides: Partial<DuplicateReport> = {}): DuplicateRep
   });
 }
 
+function pairGroup(): DuplicateGroup {
+  return {
+    hash: "hash-pair",
+    sizeBytes: 2048,
+    fileCount: 2,
+    physicalFileCount: 2,
+    files: [
+      {
+        relativePath: "pairs/pair-a.bin",
+        name: "pair-a.bin",
+        sizeBytes: 2048,
+        modifiedAtMs: null,
+        hardLink: false,
+        physicalGroup: 0,
+      },
+      {
+        relativePath: "pairs/pair-b.bin",
+        name: "pair-b.bin",
+        sizeBytes: 2048,
+        modifiedAtMs: null,
+        hardLink: false,
+        physicalGroup: 1,
+      },
+    ],
+    reclaimableBytes: 2048,
+    filesTruncated: false,
+  };
+}
+
+function pairReport(overrides: Partial<DuplicateReport> = {}): DuplicateReport {
+  return emptyReport({
+    groups: [pairGroup()],
+    totalGroupCount: 1,
+    totalReclaimableBytes: 2048,
+    candidateFileCount: 2,
+    hashedFileCount: 2,
+    hashedBytes: 4096,
+    ...overrides,
+  });
+}
+
+function hardLinkGroup(): DuplicateGroup {
+  return {
+    hash: "hash-links",
+    sizeBytes: 4096,
+    fileCount: 3,
+    physicalFileCount: 2,
+    files: [
+      {
+        relativePath: "links/link-a.bin",
+        name: "link-a.bin",
+        sizeBytes: 4096,
+        modifiedAtMs: null,
+        hardLink: true,
+        physicalGroup: 0,
+      },
+      {
+        relativePath: "links/link-b.bin",
+        name: "link-b.bin",
+        sizeBytes: 4096,
+        modifiedAtMs: null,
+        hardLink: true,
+        physicalGroup: 0,
+      },
+      {
+        relativePath: "links/copy-c.bin",
+        name: "copy-c.bin",
+        sizeBytes: 4096,
+        modifiedAtMs: null,
+        hardLink: false,
+        physicalGroup: 1,
+      },
+    ],
+    reclaimableBytes: 4096,
+    filesTruncated: false,
+  };
+}
+
+function hardLinkReport(): DuplicateReport {
+  return emptyReport({
+    groups: [hardLinkGroup()],
+    totalGroupCount: 1,
+    totalReclaimableBytes: 4096,
+    candidateFileCount: 3,
+    hashedFileCount: 3,
+    hashedBytes: 12_288,
+  });
+}
+
+function cleanupReport(overrides: Partial<CleanupReport> = {}): CleanupReport {
+  return {
+    cleanupId: "cleanup-1",
+    scanId: "scan-1",
+    status: "partial",
+    startedAtMs: 1_700_000_100_000,
+    finishedAtMs: 1_700_000_101_500,
+    durationMs: 1500,
+    totalTargets: 3,
+    trashedCount: 1,
+    failedCount: 2,
+    cancelledCount: 0,
+    selectedBytes: 12_288,
+    reclaimableBytes: 4096,
+    outcomes: [
+      {
+        groupHash: "hash-links",
+        relativePath: "links/link-a.bin",
+        name: "link-a.bin",
+        sizeBytes: 4096,
+        status: "trashed",
+        reason: null,
+        message: null,
+        spaceReclaimableBytes: 4096,
+      },
+      {
+        groupHash: "hash-links",
+        relativePath: "links/link-b.bin",
+        name: "link-b.bin",
+        sizeBytes: 4096,
+        status: "failed",
+        reason: "changed",
+        message: "The file changed after it was selected.",
+        spaceReclaimableBytes: 0,
+      },
+      {
+        groupHash: "hash-links",
+        relativePath: "links/copy-c.bin",
+        name: "copy-c.bin",
+        sizeBytes: 4096,
+        status: "failed",
+        reason: "keeper_unavailable",
+        message: "No unchanged retained copy remains.",
+        spaceReclaimableBytes: 0,
+      },
+    ],
+    ...overrides,
+  };
+}
+
 function groupLabels(): Array<string | null> {
   return screen.getAllByRole("article").map((element) => element.getAttribute("aria-label"));
+}
+
+function mockCleanup(
+  state: CleanupRunState = { status: "idle" },
+  overrides: Partial<CleanupController> = {},
+): CleanupController {
+  const controller: CleanupController = {
+    state,
+    startCleanup: vi.fn(async () => true),
+    cancelCleanup: vi.fn(async () => undefined),
+    clearResult: vi.fn(),
+    ...overrides,
+  };
+  useCleanupMock.mockReturnValue(controller);
+  return controller;
 }
 
 beforeEach(() => {
   useScannerMock.mockReset();
   useDuplicatesMock.mockReset();
+  useCleanupMock.mockReset();
+  mockCleanup();
 });
 
 describe("DuplicatesPage", () => {
@@ -482,5 +654,228 @@ describe("DuplicatesPage", () => {
         /The source scan completed with 2 warnings. Some entries may have been skipped./,
       ),
     ).toBeInTheDocument();
+  });
+
+  it("protects the last copy, previews space, confirms, and starts cleanup", async () => {
+    const user = userEvent.setup();
+    const startCleanup = vi.fn(async () => true);
+    mockCleanup({ status: "idle" }, { startCleanup });
+    mockScanner(readyScannerState());
+    mockDuplicates({ status: "finished", report: pairReport() });
+
+    render(<DuplicatesPage />);
+
+    const firstCheckbox = screen.getByLabelText("Select pairs/pair-a.bin");
+    const secondCheckbox = screen.getByLabelText("Select pairs/pair-b.bin");
+    expect(firstCheckbox).toBeEnabled();
+    expect(secondCheckbox).toBeEnabled();
+    expect(firstCheckbox).not.toBeChecked();
+
+    await user.click(firstCheckbox);
+
+    const group = screen.getByRole("article", { name: "Duplicate group 1" });
+    expect(firstCheckbox).toBeChecked();
+    expect(secondCheckbox).toBeDisabled();
+    expect(within(group).getByText("Selected for trash")).toBeInTheDocument();
+    expect(within(group).getByText("Kept copy")).toBeInTheDocument();
+    expect(screen.getByText("Selected files").parentElement).toHaveTextContent("1");
+    expect(screen.getByText("Selected groups").parentElement).toHaveTextContent("1");
+    expect(screen.getByText("Selected size").parentElement).toHaveTextContent("2.0 KB");
+    expect(screen.getByText("Estimated space freed").parentElement).toHaveTextContent("2.0 KB");
+
+    await user.click(screen.getByRole("button", { name: "Review cleanup" }));
+    const dialog = screen.getByRole("dialog", { name: "Move 1 file to the system trash?" });
+    expect(within(dialog).getByText("pairs/pair-a.bin")).toBeInTheDocument();
+    expect(within(dialog).getByText("Files to move to trash")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/At least one unchanged copy in every duplicate group/),
+    ).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    expect(firstCheckbox).toBeChecked();
+
+    await user.click(screen.getByRole("button", { name: "Review cleanup" }));
+    const confirmation = screen.getByRole("dialog", {
+      name: "Move 1 file to the system trash?",
+    });
+    await user.click(within(confirmation).getByRole("button", { name: "Move 1 file to trash" }));
+
+    expect(startCleanup).toHaveBeenCalledTimes(1);
+    expect(startCleanup).toHaveBeenCalledWith("scan-1", [
+      {
+        groupHash: "hash-pair",
+        sizeBytes: 2048,
+        relativePath: "pairs/pair-a.bin",
+      },
+    ]);
+    await waitFor(() => {
+      expect(firstCheckbox).not.toBeChecked();
+      expect(secondCheckbox).toBeEnabled();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    expect(screen.getByText("Selected files").parentElement).toHaveTextContent("0");
+  });
+
+  it("calculates hard-link-aware reclaimable space while files are selected", async () => {
+    const user = userEvent.setup();
+    mockScanner(readyScannerState());
+    mockDuplicates({ status: "finished", report: hardLinkReport() });
+
+    render(<DuplicatesPage />);
+
+    const linkA = screen.getByLabelText("Select links/link-a.bin");
+    const linkB = screen.getByLabelText("Select links/link-b.bin");
+    const copyC = screen.getByLabelText("Select links/copy-c.bin");
+
+    expect(screen.getByText("Estimated space freed").parentElement).toHaveTextContent("0 B");
+
+    await user.click(linkA);
+    expect(copyC).toBeEnabled();
+    expect(screen.getByText("Estimated space freed").parentElement).toHaveTextContent("0 B");
+
+    await user.click(linkB);
+    expect(copyC).toBeDisabled();
+    expect(screen.getByText("Selected files").parentElement).toHaveTextContent("2");
+    expect(screen.getByText("Estimated space freed").parentElement).toHaveTextContent("4.0 KB");
+    expect(
+      within(screen.getByRole("article", { name: "Duplicate group 1" })).getByText("Kept copy"),
+    ).toBeInTheDocument();
+
+    await user.click(linkA);
+    expect(copyC).toBeEnabled();
+    expect(screen.getByText("Estimated space freed").parentElement).toHaveTextContent("0 B");
+  });
+
+  it("disables cleanup when duplicate detection was cancelled", () => {
+    mockScanner(readyScannerState());
+    mockDuplicates({
+      status: "finished",
+      report: pairReport({ status: "cancelled" }),
+    });
+
+    render(<DuplicatesPage />);
+
+    expect(
+      screen.getByText("Cleanup is available only after duplicate detection completes."),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Select pairs/pair-a.bin")).toBeDisabled();
+    expect(screen.getByLabelText("Select pairs/pair-b.bin")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Review cleanup" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Clear selection" })).toBeDisabled();
+  });
+
+  it("shows cleanup progress and requests cancellation", async () => {
+    const user = userEvent.setup();
+    const cancelCleanup = vi.fn(async () => undefined);
+    mockCleanup(
+      {
+        status: "running",
+        scanId: "scan-1",
+        cleanupId: "cleanup-1",
+        totalTargets: 2,
+        progress: {
+          processedTargets: 1,
+          totalTargets: 2,
+          trashedTargets: 1,
+          failedTargets: 0,
+          cancelledTargets: 0,
+          currentPath: "pairs/pair-a.bin",
+          elapsedMs: 1500,
+        },
+        cancelling: false,
+        finishing: false,
+        cancelError: null,
+      },
+      { cancelCleanup },
+    );
+    mockScanner(readyScannerState());
+    mockDuplicates({ status: "finished", report: pairReport() });
+
+    render(<DuplicatesPage />);
+
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Moving files to the system trash" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: "Cleanup progress" })).toHaveAttribute(
+      "aria-valuenow",
+      "50",
+    );
+    expect(screen.getByText("1 of 2")).toBeInTheDocument();
+    expect(screen.getByText("Current: pairs/pair-a.bin")).toBeInTheDocument();
+    expect(screen.getByText("1.5 s")).toBeInTheDocument();
+    expect(screen.getByText("A cleanup is already in progress for this scan.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Select pairs/pair-a.bin")).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: "Cancel cleanup" }));
+
+    expect(cancelCleanup).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows per-file cleanup outcomes, refresh warnings, and dismisses results", async () => {
+    const user = userEvent.setup();
+    const clearResult = vi.fn();
+    const report = cleanupReport();
+    mockCleanup(
+      {
+        status: "finished",
+        scanId: "scan-1",
+        report,
+        refreshWarning: "The refreshed summaries could not be loaded.",
+      },
+      { clearResult },
+    );
+    mockScanner(readyScannerState());
+    mockDuplicates({ status: "finished", report: hardLinkReport() });
+
+    render(<DuplicatesPage />);
+
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Cleanup partially completed" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "1 file moved to the system trash and 2 files failed. Failed files were left in place.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Cleanup targets").parentElement).toHaveTextContent("3");
+    expect(screen.getByText("Total selected size").parentElement).toHaveTextContent("12.0 KB");
+    expect(screen.getByText("Confirmed reclaimable").parentElement).toHaveTextContent("4.0 KB");
+    expect(screen.getByText("The refreshed summaries could not be loaded.")).toBeInTheDocument();
+
+    const outcomes = screen.getByRole("list", { name: "Cleanup file outcomes" });
+    expect(within(outcomes).getByText("link-a.bin")).toBeInTheDocument();
+    expect(within(outcomes).getByText("Frees 4.0 KB")).toBeInTheDocument();
+    expect(
+      within(outcomes).getByText("File changed: The file changed after it was selected."),
+    ).toBeInTheDocument();
+    expect(
+      within(outcomes).getByText("Retained copy unavailable: No unchanged retained copy remains."),
+    ).toBeInTheDocument();
+    expect(within(outcomes).getAllByText("Failed")).toHaveLength(2);
+    expect(within(outcomes).getByText("Moved to trash")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Dismiss result" }));
+    expect(clearResult).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows cleanup errors without claiming files were deleted", () => {
+    mockCleanup({
+      status: "error",
+      scanId: "scan-1",
+      error: "The system trash is unavailable.",
+    });
+    mockScanner(readyScannerState());
+    mockDuplicates({ status: "finished", report: pairReport() });
+
+    render(<DuplicatesPage />);
+
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Cleanup could not be completed" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("The system trash is unavailable.")).toBeInTheDocument();
+    expect(screen.getByText(/No file is permanently deleted by DiskSage/)).toBeInTheDocument();
   });
 });

@@ -26,6 +26,7 @@ export interface DuplicateFile {
   sizeBytes: number;
   modifiedAtMs: number | null;
   hardLink: boolean;
+  physicalGroup: number;
 }
 
 export interface DuplicateGroup {
@@ -286,6 +287,7 @@ function parseDuplicateFile(payload: unknown): DuplicateFile {
     sizeBytes: requireNonNegativeInteger(record, "sizeBytes", context),
     modifiedAtMs: requireNullableInteger(record, "modifiedAtMs", context),
     hardLink: requireBoolean(record, "hardLink", context),
+    physicalGroup: requireNonNegativeInteger(record, "physicalGroup", context),
   };
 }
 
@@ -296,7 +298,11 @@ function parseDuplicateGroup(payload: unknown): DuplicateGroup {
   const fileCount = requireNonNegativeInteger(record, "fileCount", context);
   const physicalFileCount = requireNonNegativeInteger(record, "physicalFileCount", context);
 
-  if (fileCount < files.length || physicalFileCount > fileCount) {
+  if (
+    fileCount < files.length ||
+    physicalFileCount > fileCount ||
+    files.some((file) => file.physicalGroup >= physicalFileCount)
+  ) {
     throw invalidResponse("The desktop backend returned inconsistent duplicate group counts.");
   }
 

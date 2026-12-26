@@ -22,6 +22,7 @@ export interface ScannerController {
   chooseFolder: () => Promise<void>;
   startScan: () => Promise<void>;
   cancelScan: () => Promise<void>;
+  refreshReport: (scanId: string) => Promise<ScanReport | null>;
 }
 
 export const ScannerContext = createContext<ScannerController | null>(null);

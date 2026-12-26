@@ -9,6 +9,7 @@ import {
   AlertTitle,
   Box,
   Button,
+  Checkbox,
   Chip,
   Divider,
   FormControl,
@@ -24,6 +25,7 @@ import {
   Typography,
 } from "@mui/material";
 import { useId, useMemo, useState } from "react";
+import { MAX_CLEANUP_TARGETS, type CleanupTarget } from "../../api/cleanup";
 import type {
   DuplicateGroup,
   DuplicateIssue,
@@ -34,7 +36,11 @@ import type {
 import type { ScanReport, ScanStatus } from "../../api/scanner";
 import { FeatureEmptyState } from "../../components/FeatureEmptyState";
 import { formatBytes, formatCount, formatModifiedTime } from "../analysis/format";
+import { CleanupSelectionPanel } from "../cleanup/CleanupSelectionPanel";
+import { CleanupStatusPanel } from "../cleanup/CleanupStatusPanel";
+import { useCleanup } from "../cleanup/useCleanup";
 import { useScanner } from "../scanner/useScanner";
+import { buildCleanupSelection, fileSelectionKey } from "./cleanupSelection";
 import type { DuplicateRunState } from "./duplicateContext";
 import { useDuplicates } from "./useDuplicates";
 
@@ -577,9 +583,29 @@ function EmptyDuplicateResult({ report }: { report: DuplicateReport }) {
   );
 }
 
-function DuplicateGroupCard({ group, index }: { group: DuplicateGroup; index: number }) {
+function DuplicateGroupCard({
+  group,
+  index,
+  selectedKeys,
+  cleanupAvailable,
+  cleanupInProgress,
+  onToggleFile,
+}: {
+  group: DuplicateGroup;
+  index: number;
+  selectedKeys: ReadonlySet<string>;
+  cleanupAvailable: boolean;
+  cleanupInProgress: boolean;
+  onToggleFile: (key: string) => void;
+}) {
   const accent = GROUP_ACCENTS[index % GROUP_ACCENTS.length];
   const hasHardLinks = group.fileCount > group.physicalFileCount;
+  const selectionKeyFor = (relativePath: string) =>
+    fileSelectionKey(group.hash, group.sizeBytes, relativePath);
+  const unselectedCount = group.files.filter(
+    (file) => !selectedKeys.has(selectionKeyFor(file.relativePath)),
+  ).length;
+  const selectedInGroup = group.files.length - unselectedCount;
 
   return (
     <Paper
@@ -617,6 +643,14 @@ function DuplicateGroupCard({ group, index }: { group: DuplicateGroup; index: nu
               variant="outlined"
               label={`${formatCount(group.fileCount)} file${group.fileCount === 1 ? "" : "s"}`}
             />
+            {selectedInGroup > 0 && (
+              <Chip
+                size="small"
+                variant="outlined"
+                color="warning"
+                label={`${formatCount(selectedInGroup)} selected`}
+              />
+            )}
           </Stack>
         </Stack>
 
@@ -645,63 +679,117 @@ function DuplicateGroupCard({ group, index }: { group: DuplicateGroup; index: nu
 
         <Box sx={{ border: 1, borderColor: "divider", borderRadius: 1.5 }}>
           <Stack divider={<Divider flexItem />}>
-            {group.files.map((file) => (
-              <Stack
-                key={file.relativePath}
-                direction={{ xs: "column", sm: "row" }}
-                spacing={1}
-                sx={{
-                  px: { xs: 1.5, sm: 2 },
-                  py: 1.5,
-                  justifyContent: "space-between",
-                  alignItems: { xs: "flex-start", sm: "center" },
-                }}
-              >
-                <Box sx={{ minWidth: 0 }}>
-                  <Stack
-                    direction="row"
-                    spacing={1}
-                    sx={{ alignItems: "center", flexWrap: "wrap" }}
-                  >
-                    <Typography variant="body2" sx={{ fontWeight: 600, wordBreak: "break-word" }}>
-                      {file.name}
-                    </Typography>
-                    {file.hardLink && (
-                      <Tooltip title="This path shares the same physical file as another entry in this group.">
-                        <Chip size="small" variant="outlined" color="info" label="Hard link" />
-                      </Tooltip>
-                    )}
-                  </Stack>
-                  <Typography
-                    variant="caption"
-                    color="text.secondary"
-                    sx={{ display: "block", wordBreak: "break-word" }}
-                  >
-                    {file.relativePath}
-                  </Typography>
-                </Box>
+            {group.files.map((file) => {
+              const selectionKey = selectionKeyFor(file.relativePath);
+              const selected = selectedKeys.has(selectionKey);
+              const isLastUnselected = !selected && unselectedCount === 1;
+              const checkboxDisabled = !cleanupAvailable || cleanupInProgress || isLastUnselected;
+
+              return (
                 <Stack
+                  key={file.relativePath}
                   direction="row"
-                  spacing={1.5}
+                  spacing={1}
                   sx={{
-                    alignItems: "center",
-                    flexWrap: "wrap",
-                    justifyContent: { xs: "flex-start", sm: "flex-end" },
+                    px: { xs: 1, sm: 1.5 },
+                    py: 1.5,
+                    alignItems: "flex-start",
                   }}
                 >
-                  <Typography variant="body2" sx={{ whiteSpace: "nowrap" }}>
-                    {formatBytes(file.sizeBytes)}
-                  </Typography>
-                  <Typography
-                    variant="caption"
-                    color="text.secondary"
-                    sx={{ whiteSpace: "nowrap" }}
+                  <Checkbox
+                    checked={selected}
+                    disabled={checkboxDisabled}
+                    onChange={() => onToggleFile(selectionKey)}
+                    slotProps={{
+                      input: {
+                        "aria-label": `Select ${file.relativePath}`,
+                      },
+                    }}
+                    sx={{ p: 0.5, mt: 0.25 }}
+                  />
+                  <Stack
+                    direction={{ xs: "column", sm: "row" }}
+                    spacing={1}
+                    sx={{
+                      flex: 1,
+                      minWidth: 0,
+                      pr: { sm: 0.5 },
+                      justifyContent: "space-between",
+                      alignItems: { xs: "flex-start", sm: "center" },
+                    }}
                   >
-                    {formatModifiedTime(file.modifiedAtMs)}
-                  </Typography>
+                    <Box sx={{ minWidth: 0 }}>
+                      <Stack
+                        direction="row"
+                        spacing={1}
+                        useFlexGap
+                        sx={{ alignItems: "center", flexWrap: "wrap" }}
+                      >
+                        <Typography
+                          variant="body2"
+                          sx={{ fontWeight: 600, wordBreak: "break-word" }}
+                        >
+                          {file.name}
+                        </Typography>
+                        {file.hardLink && (
+                          <Tooltip title="This path shares the same physical file as another entry in this group.">
+                            <Chip size="small" variant="outlined" color="info" label="Hard link" />
+                          </Tooltip>
+                        )}
+                        {selected && (
+                          <Chip
+                            size="small"
+                            variant="outlined"
+                            color="warning"
+                            label="Selected for trash"
+                          />
+                        )}
+                        {!selected && isLastUnselected && (
+                          <Tooltip title="At least one copy in every duplicate group must stay retained.">
+                            <Chip
+                              size="small"
+                              variant="outlined"
+                              color="success"
+                              label="Kept copy"
+                            />
+                          </Tooltip>
+                        )}
+                        {!selected && !isLastUnselected && (
+                          <Chip size="small" variant="outlined" label="Retained" />
+                        )}
+                      </Stack>
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        sx={{ display: "block", wordBreak: "break-word" }}
+                      >
+                        {file.relativePath}
+                      </Typography>
+                    </Box>
+                    <Stack
+                      direction="row"
+                      spacing={1.5}
+                      sx={{
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        justifyContent: { xs: "flex-start", sm: "flex-end" },
+                      }}
+                    >
+                      <Typography variant="body2" sx={{ whiteSpace: "nowrap" }}>
+                        {formatBytes(file.sizeBytes)}
+                      </Typography>
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        sx={{ whiteSpace: "nowrap" }}
+                      >
+                        {formatModifiedTime(file.modifiedAtMs)}
+                      </Typography>
+                    </Stack>
+                  </Stack>
                 </Stack>
-              </Stack>
-            ))}
+              );
+            })}
           </Stack>
         </Box>
 
@@ -716,7 +804,19 @@ function DuplicateGroupCard({ group, index }: { group: DuplicateGroup; index: nu
   );
 }
 
-function DuplicateGroups({ report }: { report: DuplicateReport }) {
+function DuplicateGroups({
+  report,
+  selectedKeys,
+  cleanupAvailable,
+  cleanupInProgress,
+  onToggleFile,
+}: {
+  report: DuplicateReport;
+  selectedKeys: ReadonlySet<string>;
+  cleanupAvailable: boolean;
+  cleanupInProgress: boolean;
+  onToggleFile: (key: string) => void;
+}) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortState>({ key: "reclaimable", direction: "desc" });
   const sortLabelId = useId();
@@ -799,6 +899,10 @@ function DuplicateGroups({ report }: { report: DuplicateReport }) {
             key={`${group.hash}-${group.sizeBytes}`}
             group={group}
             index={index}
+            selectedKeys={selectedKeys}
+            cleanupAvailable={cleanupAvailable}
+            cleanupInProgress={cleanupInProgress}
+            onToggleFile={onToggleFile}
           />
         ))
       )}
@@ -813,6 +917,75 @@ function DuplicateReportContent({
   report: DuplicateReport;
   scanReport: ScanReport;
 }) {
+  const { state: cleanupState, startCleanup, cancelCleanup, clearResult } = useCleanup();
+  const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(() => new Set<string>());
+  const [cleanupNotice, setCleanupNotice] = useState<string | null>(null);
+  const cleanupInProgress = cleanupState.status === "starting" || cleanupState.status === "running";
+
+  const validSelectedKeys = useMemo(() => {
+    if (selectedKeys.size === 0) {
+      return selectedKeys;
+    }
+
+    const validKeys = new Set<string>();
+    for (const group of report.groups) {
+      for (const file of group.files) {
+        validKeys.add(fileSelectionKey(group.hash, group.sizeBytes, file.relativePath));
+      }
+    }
+
+    let changed = false;
+    const next = new Set<string>();
+    for (const key of selectedKeys) {
+      if (validKeys.has(key)) {
+        next.add(key);
+      } else {
+        changed = true;
+      }
+    }
+    return changed ? next : selectedKeys;
+  }, [report.groups, selectedKeys]);
+
+  const selection = useMemo(
+    () => buildCleanupSelection(report, validSelectedKeys),
+    [report, validSelectedKeys],
+  );
+  const cleanupAvailable = report.status === "completed";
+
+  function handleToggleFile(key: string) {
+    setCleanupNotice(null);
+    if (!validSelectedKeys.has(key) && validSelectedKeys.size >= MAX_CLEANUP_TARGETS) {
+      setCleanupNotice(
+        `You can select up to ${formatCount(MAX_CLEANUP_TARGETS)} files for one cleanup.`,
+      );
+      return;
+    }
+
+    setSelectedKeys(() => {
+      const next = new Set(validSelectedKeys);
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  }
+
+  function handleClearSelection() {
+    setSelectedKeys(new Set<string>());
+    setCleanupNotice(null);
+  }
+
+  async function handleStartCleanup(targets: CleanupTarget[]): Promise<boolean> {
+    const started = await startCleanup(report.scanId, targets);
+    if (started) {
+      setSelectedKeys(new Set<string>());
+      setCleanupNotice(null);
+    }
+    return started;
+  }
+
   if (report.status === "failed") {
     return (
       <Stack spacing={2}>
@@ -844,12 +1017,36 @@ function DuplicateReportContent({
         </Alert>
       )}
       <SourceNotices report={report} scanReport={scanReport} />
+      <CleanupStatusPanel
+        state={cleanupState}
+        scanId={report.scanId}
+        onCancel={() => {
+          void cancelCleanup();
+        }}
+        onDismiss={clearResult}
+      />
       <ReportSummary report={report} />
       <DuplicateIssues issues={report.issues} totalIssueCount={report.totalIssueCount} />
       {report.totalGroupCount === 0 ? (
         <EmptyDuplicateResult report={report} />
       ) : (
-        <DuplicateGroups report={report} />
+        <>
+          <CleanupSelectionPanel
+            summary={selection}
+            cleanupAvailable={cleanupAvailable}
+            cleanupInProgress={cleanupInProgress}
+            notice={cleanupNotice}
+            onClearSelection={handleClearSelection}
+            onStartCleanup={() => handleStartCleanup(selection.targets)}
+          />
+          <DuplicateGroups
+            report={report}
+            selectedKeys={validSelectedKeys}
+            cleanupAvailable={cleanupAvailable}
+            cleanupInProgress={cleanupInProgress}
+            onToggleFile={handleToggleFile}
+          />
+        </>
       )}
     </Stack>
   );
@@ -907,7 +1104,13 @@ export function DuplicatesPage() {
   }
 
   if (duplicateState.status === "finished" && duplicateState.report.scanId === scanReport.scanId) {
-    return <DuplicateReportContent report={duplicateState.report} scanReport={scanReport} />;
+    return (
+      <DuplicateReportContent
+        key={duplicateState.report.scanId}
+        report={duplicateState.report}
+        scanReport={scanReport}
+      />
+    );
   }
 
   return <DetectionPreparing />;

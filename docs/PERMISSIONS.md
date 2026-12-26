@@ -15,9 +15,21 @@ DiskSage follows the principle of least privilege for the desktop boundary.
   - `start_duplicate_detection`: starts a background duplicate-detection job for an available completed, partial, or cancelled scan session.
   - `cancel_duplicate_detection`: requests cancellation of an active duplicate-detection job.
   - `get_duplicate_report`: retrieves the cached typed duplicate report for a scan session.
+  - `start_cleanup`: validates explicitly selected duplicate files against the cached duplicate report and moves them to the operating system trash after the user confirms cleanup.
+  - `cancel_cleanup`: requests cancellation of an active cleanup job; already processed files remain in the system trash and unprocessed files are left in place.
+  - `get_cleanup_result`: retrieves the typed per-file cleanup result for a scan session.
 
 Duplicate-detection commands operate only on scan entries cached by the scanner and do not
 grant any additional filesystem capability.
+
+Cleanup commands are limited to regular duplicate files within a scanned root that are listed
+in a completed duplicate report. Rust validates and revalidates every target, path boundary,
+file identity, metadata, and retained copy immediately before cleanup; rejects directories,
+links, junctions, and reparse points; prevents duplicate concurrent cleanup and last-copy
+removal; and accounts for hard links conservatively. Files are moved only to the OS trash or
+recycle bin. DiskSage does not expose permanent deletion, does not fall back to permanent
+deletion if the OS trash is unavailable, and does not grant any Tauri shell or generic
+filesystem permission.
 
 Tauri capabilities gate core and plugin permissions. Application commands are a separate
 explicit boundary: a command must be registered in `invoke_handler` before the frontend can

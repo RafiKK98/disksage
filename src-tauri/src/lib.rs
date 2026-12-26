@@ -19,7 +19,10 @@ pub fn run() {
             commands::scanner::get_scan_report,
             commands::duplicates::start_duplicate_detection,
             commands::duplicates::cancel_duplicate_detection,
-            commands::duplicates::get_duplicate_report
+            commands::duplicates::get_duplicate_report,
+            commands::cleanup::start_cleanup,
+            commands::cleanup::cancel_cleanup,
+            commands::cleanup::get_cleanup_result
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

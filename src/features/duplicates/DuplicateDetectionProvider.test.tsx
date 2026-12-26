@@ -110,6 +110,7 @@ function duplicateReport(scanId: string, status: DuplicateReport["status"]): Dup
                   sizeBytes: 2048,
                   modifiedAtMs: null,
                   hardLink: false,
+                  physicalGroup: 0,
                 },
                 {
                   relativePath: "two.bin",
@@ -117,6 +118,7 @@ function duplicateReport(scanId: string, status: DuplicateReport["status"]): Dup
                   sizeBytes: 2048,
                   modifiedAtMs: null,
                   hardLink: false,
+                  physicalGroup: 1,
                 },
               ],
               reclaimableBytes: 2048,
@@ -142,6 +144,7 @@ function mockScanner(state: ScannerRunState) {
     chooseFolder: vi.fn().mockResolvedValue(undefined),
     startScan: vi.fn().mockResolvedValue(undefined),
     cancelScan: vi.fn().mockResolvedValue(undefined),
+    refreshReport: vi.fn().mockResolvedValue(null),
   });
 }
 

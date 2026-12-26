@@ -1,6 +1,6 @@
 use crate::models::{
     DuplicateFile, DuplicateGroup, DuplicateIssue, DuplicateIssueKind, DuplicateProgress,
-    DuplicateReport, DuplicateStatus, ScanEntry, ScanEntryKind, ScanStatus,
+    DuplicateReport, DuplicateStatus, FileIdentity, ScanEntry, ScanEntryKind, ScanStatus,
 };
 use crate::scanner::{CancellationToken, is_link_like, system_time_to_ms, validate_root};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -51,12 +51,6 @@ impl fmt::Display for DuplicateError {
 }
 
 impl std::error::Error for DuplicateError {}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-struct FileIdentity {
-    volume: u64,
-    index: u64,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum PhysicalKey {
@@ -335,6 +329,12 @@ where
             continue;
         }
 
+        let physical_groups = physical_keys
+            .iter()
+            .enumerate()
+            .map(|(index, key)| (key.clone(), u32::try_from(index).unwrap_or(u32::MAX)))
+            .collect::<HashMap<_, _>>();
+
         let mut known_identity_counts: HashMap<FileIdentity, usize> = HashMap::new();
         for item in &candidates {
             if let PhysicalKey::Known(identity) = &item.physical_key {
@@ -364,6 +364,14 @@ where
                     PhysicalKey::Known(identity)
                         if known_identity_counts.get(identity).copied().unwrap_or(0) > 1
                 ),
+                physical_group: physical_groups
+                    .get(&item.physical_key)
+                    .copied()
+                    .unwrap_or_default(),
+                physical_id: match &item.physical_key {
+                    PhysicalKey::Known(identity) => Some(*identity),
+                    PhysicalKey::Path(_) => None,
+                },
             })
             .collect();
 
@@ -700,7 +708,7 @@ fn finish_hash(
     Ok(hasher.finalize().to_hex().to_string())
 }
 
-fn join_relative_path(root: &Path, relative_path: &str) -> Option<PathBuf> {
+pub(crate) fn join_relative_path(root: &Path, relative_path: &str) -> Option<PathBuf> {
     if relative_path.is_empty() {
         return None;
     }
@@ -726,7 +734,7 @@ fn modified_time(metadata: &Metadata) -> Option<SystemTime> {
 }
 
 #[cfg(unix)]
-fn physical_identity(_file: &File, metadata: &Metadata) -> Option<FileIdentity> {
+pub(crate) fn physical_identity(_file: &File, metadata: &Metadata) -> Option<FileIdentity> {
     use std::os::unix::fs::MetadataExt;
 
     Some(FileIdentity {
@@ -736,7 +744,41 @@ fn physical_identity(_file: &File, metadata: &Metadata) -> Option<FileIdentity> 
 }
 
 #[cfg(windows)]
-fn physical_identity(file: &File, _metadata: &Metadata) -> Option<FileIdentity> {
+pub(crate) fn physical_identity(file: &File, _metadata: &Metadata) -> Option<FileIdentity> {
+    let information = windows_file_information(file)?;
+
+    Some(FileIdentity {
+        volume: u64::from(information.dwVolumeSerialNumber),
+        index: (u64::from(information.nFileIndexHigh) << 32) | u64::from(information.nFileIndexLow),
+    })
+}
+
+#[cfg(not(any(unix, windows)))]
+pub(crate) fn physical_identity(_file: &File, _metadata: &Metadata) -> Option<FileIdentity> {
+    None
+}
+
+#[cfg(unix)]
+pub(crate) fn hard_link_count(_file: &File, metadata: &Metadata) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+
+    Some(metadata.nlink())
+}
+
+#[cfg(windows)]
+pub(crate) fn hard_link_count(file: &File, _metadata: &Metadata) -> Option<u64> {
+    windows_file_information(file).map(|information| u64::from(information.nNumberOfLinks))
+}
+
+#[cfg(not(any(unix, windows)))]
+pub(crate) fn hard_link_count(_file: &File, _metadata: &Metadata) -> Option<u64> {
+    None
+}
+
+#[cfg(windows)]
+fn windows_file_information(
+    file: &File,
+) -> Option<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
@@ -757,19 +799,7 @@ fn physical_identity(file: &File, _metadata: &Metadata) -> Option<FileIdentity> 
     let succeeded =
         unsafe { GetFileInformationByHandle(file.as_raw_handle().cast(), &mut information) };
 
-    if succeeded == 0 {
-        return None;
-    }
-
-    Some(FileIdentity {
-        volume: u64::from(information.dwVolumeSerialNumber),
-        index: (u64::from(information.nFileIndexHigh) << 32) | u64::from(information.nFileIndexLow),
-    })
-}
-
-#[cfg(not(any(unix, windows)))]
-fn physical_identity(_file: &File, _metadata: &Metadata) -> Option<FileIdentity> {
-    None
+    (succeeded != 0).then_some(information)
 }
 
 fn classify_io_error(error: &io::Error) -> DuplicateIssueKind {

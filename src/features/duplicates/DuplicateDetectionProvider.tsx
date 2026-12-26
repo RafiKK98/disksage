@@ -303,8 +303,32 @@ export function DuplicateDetectionProvider({ children }: { children: ReactNode }
     })();
   }, [ensureSubscriptions, scannerState]);
 
+  const refreshReportAction = useCallback(async (scanId: string): Promise<boolean> => {
+    if (scanId.trim().length === 0) {
+      return false;
+    }
+
+    try {
+      const report = await fetchDuplicateReport(scanId);
+      if (!mountedRef.current || report.scanId !== scanId) {
+        return false;
+      }
+
+      setState((current) =>
+        current.status === "finished" && current.report.scanId === scanId
+          ? { status: "finished", report }
+          : current,
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
   return (
-    <DuplicateDetectionContext.Provider value={{ state, cancelDetection: cancelDetectionAction }}>
+    <DuplicateDetectionContext.Provider
+      value={{ state, cancelDetection: cancelDetectionAction, refreshReport: refreshReportAction }}
+    >
       {children}
     </DuplicateDetectionContext.Provider>
   );
