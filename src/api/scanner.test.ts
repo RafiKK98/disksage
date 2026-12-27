@@ -275,5 +275,19 @@ describe("scanner api", () => {
     expect(() => parseScanFinishedEvent({ scanId: "scan-1", status: "unknown" })).toThrow(
       expect.objectContaining({ code: "invalid_response" }),
     );
+    expect(
+      parseScanFinishedEvent({
+        scanId: "scan-1",
+        status: "completed",
+        persistenceWarning: "History is read-only.",
+      }),
+    ).toEqual({
+      scanId: "scan-1",
+      status: "completed",
+      persistenceWarning: "History is read-only.",
+    });
+    expect(() =>
+      parseScanFinishedEvent({ scanId: "scan-1", status: "completed", persistenceWarning: 1 }),
+    ).toThrow(/persistenceWarning/);
   });
 });

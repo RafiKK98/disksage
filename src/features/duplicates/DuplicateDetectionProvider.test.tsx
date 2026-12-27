@@ -171,7 +171,7 @@ function Consumer() {
       )}
       {state.status === "finished" && (
         <span data-testid="report">
-          {`${state.report.scanId}|${state.report.status}|${state.report.totalGroupCount}|${state.report.totalReclaimableBytes}`}
+          {`${state.report.scanId}|${state.report.status}|${state.report.totalGroupCount}|${state.report.totalReclaimableBytes}|${state.persistenceWarning ?? "none"}`}
         </span>
       )}
       {state.status === "error" && <span data-testid="error">{state.error}</span>}
@@ -239,13 +239,19 @@ describe("DuplicateDetectionProvider", () => {
     expect(screen.getByTestId("progress")).toHaveTextContent("1/4|1|2048|one.bin");
 
     act(() => {
-      emitEvent("duplicate-finished", { scanId: "scan-1", status: "completed" });
+      emitEvent("duplicate-finished", {
+        scanId: "scan-1",
+        status: "completed",
+        persistenceWarning: "The duplicate report could not be saved to history.",
+      });
     });
 
     await waitFor(() => {
       expect(screen.getByTestId("status")).toHaveTextContent("finished");
     });
-    expect(screen.getByTestId("report")).toHaveTextContent("scan-1|completed|1|2048");
+    expect(screen.getByTestId("report")).toHaveTextContent(
+      "scan-1|completed|1|2048|The duplicate report could not be saved to history.",
+    );
     expect(invokeMock).toHaveBeenCalledWith("get_duplicate_report", { scanId: "scan-1" });
   });
 

@@ -107,7 +107,11 @@ export function DuplicateDetectionProvider({ children }: { children: ReactNode }
 
       activeScanIdRef.current = null;
       finishingRef.current = false;
-      setState({ status: "finished", report });
+      setState({
+        status: "finished",
+        report,
+        persistenceWarning: event.persistenceWarning ?? null,
+      });
     } catch (error) {
       if (activeScanIdRef.current !== event.scanId) {
         return;
@@ -316,7 +320,7 @@ export function DuplicateDetectionProvider({ children }: { children: ReactNode }
 
       setState((current) =>
         current.status === "finished" && current.report.scanId === scanId
-          ? { status: "finished", report }
+          ? { ...current, status: "finished", report }
           : current,
       );
       return true;

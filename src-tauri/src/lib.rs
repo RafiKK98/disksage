@@ -8,9 +8,21 @@ pub mod scanner;
 pub mod storage;
 
 use tauri::Manager;
+use tracing_subscriber::EnvFilter;
+
+fn init_logging() {
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("warn,disksage_lib=info"));
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .try_init();
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    init_logging();
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "Starting DiskSage");
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -18,6 +30,7 @@ pub fn run() {
             if let Ok(store) = history_state.store() {
                 app.manage(scanner::ScanRegistry::with_store(store));
             } else {
+                tracing::warn!("Starting without persistent scan history.");
                 app.manage(scanner::ScanRegistry::new());
             }
             app.manage(history_state);

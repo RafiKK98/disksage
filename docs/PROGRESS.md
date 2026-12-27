@@ -1,5 +1,150 @@
 # Progress
 
+## M7 - Hardening, performance, and release readiness
+
+Status: implemented, verified, uncommitted. Awaiting review.
+
+### Included
+
+- Permissions, CSP, and release packaging:
+  - Replaced the broad `core:default` capability with the minimum permissions required by the
+    main window: `core:event:allow-listen`, `core:event:allow-unlisten`, and
+    `dialog:allow-open` in `src-tauri/capabilities/default.json`.
+  - Kept the strict Tauri production/development CSP, `freezePrototype`, and explicit
+    `invoke_handler` command surface.
+  - Changed the bundle identifier to `com.disksage.desktop` and kept custom application
+    icons, product metadata, NSIS current-user installation, and the WebView2 bootstrapper
+    option. `src-tauri/Cargo.toml` still builds release with LTO, one codegen unit, optimized
+    code, abort-on-panic, and symbol stripping.
+  - Release artifacts are produced unsigned for Windows x64 (`disksage.exe` and
+    `DiskSage_0.1.0_x64-setup.exe`); signing remains an external release-process requirement.
+- Startup diagnostics and documentation:
+  - Structured stderr logging uses `warn,disksage_lib=info` by default and `RUST_LOG` for
+    overrides. Startup logs the application version and successful persistent scan history
+    initialization.
+  - Added `docs/USER_GUIDE.md` covering installation, scanning, duplicate interpretation,
+    safe cleanup, Scan History, keyboard/accessibility, and limitations.
+  - Added `docs/TROUBLESHOOTING.md` covering diagnostics, logs, installer warnings, partial
+    scans, duplicate issues, cleanup failure reasons, history recovery/reset, and database
+    notes.
+  - Updated `README.md` and `docs/PERMISSIONS.md` with M7 status, build/check commands,
+    artifacts, security boundaries, diagnostics, repository guidelines, screenshots, and known
+    limitations.
+- Accessibility and keyboard hardening:
+  - Added `axe-core` automated accessibility checks in `src/test/accessibility.ts` and
+    integrated them into App shell, History, and populated Duplicates page tests.
+  - Fixed landmark/list semantics in the primary navigation (`nav` landmark wrapping the
+    navigation list) and heading hierarchy in dashboard and history detail views.
+  - Added keyboard navigation/accessibility coverage for the application shell, including a
+    named primary navigation landmark, current-page semantics, and theme persistence.
+- Performance verification and startup probes:
+  - Added ignored integration probe `src-tauri/tests/large_fixture.rs` covering a synthetic
+    10,000-file/100-directory fixture: scan, analysis, duplicate detection, duplicate caps,
+    and cancellation.
+  - Verified the cancellation probe exits after processing at least 100 files and reports the
+    expected bounded state.
+- Visual documentation:
+  - Captured and added packaged-app screenshots under `docs/screenshots/`: `overview.png`,
+    `overview-scan.png`, `duplicates.png`, and `history.png`.
+- Test coverage added:
+  - Frontend: accessibility violations checks for app shell, history list/detail, and
+    populated duplicate groups; 104 total tests across 16 files.
+  - Rust: existing 105 tests remain passing; the ignored large-fixture probe is available for
+    explicit performance runs.
+
+### Architecture decisions
+
+- **Least-privilege frontend boundary:** The webview receives only event listen/unlisten and
+  dialog-open plugin permissions. All filesystem reads, traversal, duplicate hashing, trash
+  moves, and SQLite access remain in Rust commands with explicit validation.
+- **Evidence over broad guarantees:** Accessibility violations are automated and targeted;
+  Windows packaging/install was verified on the target OS, while Linux CI proves only
+  formatting, lint, typecheck, tests, and build inside the CI container.
+- **Honest release status:** The NSIS package is unsigned and per-user. Documentation states
+  SmartScreen warnings and signing requirements rather than implying trusted distribution.
+- **Bounded operations:** Existing caps (analysis top-K lists, duplicate groups/files/issues,
+  cleanup targets/results, history pages) and background workers remain; the large fixture
+  probe exercises those limits and cancellation behavior without adding unbounded UI state.
+- **Diagnostics via stderr:** Logging stays local, structured, and user-controlled through
+  `RUST_LOG`; no network log upload or unbounded log files were added.
+
+### Commands run and results
+
+- `bunx prettier --write README.md docs/PERMISSIONS.md docs/USER_GUIDE.md docs/TROUBLESHOOTING.md docs/PROGRESS.md package.json` and `bun run format:check`: passed.
+- `bun run check`: passed (`prettier --check`, `eslint`, both TypeScript configs, Vitest,
+  Vite build).
+  - Frontend tests: 16 test files passed, 104 tests passed.
+  - Vite build: 968 modules transformed; production JS `dist/assets/index-BumiTtL3.js`
+    664.12 kB (gzip 194.78 kB). Vite emitted the >500 kB single-chunk advisory.
+- Rust checks:
+  - `cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check`: passed.
+  - `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings`: passed.
+  - `cargo test --manifest-path src-tauri/Cargo.toml --all-targets`: 105 tests passed; the
+    ignored large-fixture integration test remained ignored.
+- `docker compose run --rm ci`: passed in the Linux CI container, including Prettier, ESLint,
+  typechecks, 104 frontend tests, production build, cargo fmt, Clippy, and 105 Rust tests.
+- Large-fixture probe:
+  - `cargo test --manifest-path src-tauri/Cargo.toml --test large_fixture -- --ignored --nocapture`:
+    passed.
+  - Output: fixture created in 6519 ms (10,000 files, 100 directories); scan 136 ms with
+    3 progress callbacks and 10,101 entries; analysis 21 ms with 1 top extension, 100 largest
+    files, and 50 largest directories; duplicate detection 2575 ms with 100 of 100 groups
+    shown, 10,000 files hashed, and 0 issues; cancellation 3 ms after processing 101 files.
+- Release build:
+  - `bun run tauri build`: succeeded in 2m17s.
+  - `src-tauri/target/release/disksage.exe`: 7,772,160 bytes; File/Product version `0.1.0`,
+    ProductName `DiskSage`, CompanyName `DiskSage`, description `DiskSage`, unsigned.
+  - `src-tauri/target/release/bundle/nsis/DiskSage_0.1.0_x64-setup.exe`: 2,733,786 bytes
+    (2.61 MiB), version `0.1.0`, product `DiskSage`, unsigned.
+- Windows installer and installed-app verification:
+  - Clean uninstall of the prior local build and silent install of the final build both
+    exited `0`; HKCU uninstall registration reported DiskSage `0.1.0`, publisher `DiskSage`,
+    and install location `C:\Users\USER\AppData\Local\DiskSage`.
+  - Started the installed `disksage.exe` with `RUST_LOG=info` and stderr redirected. Captured
+    `Starting DiskSage version="0.1.0"` and `Persistent scan history initialized.` The app
+    created `%APPDATA%\com.disksage.desktop\disksage.db` (plus WAL/SHM sidecars) and remained
+    responsive with title `DiskSage`.
+  - UI Automation against the installed app selected the temporary fixture, scanned 6 files in
+    5 directories (3.1 KB), and completed duplicate detection with 1 group, 2 of 2 candidates
+    hashed, and 820 B reclaimable.
+  - Selected `backup/report-copy.txt`: confirmed `Selected for trash` and `Kept copy` state,
+    opened `Review cleanup`, verified the confirmation dialog listed the selected target and
+    the trash-only/no-permanent-deletion safety text, then chose `Cancel`. Target and retained
+    file paths and SHA-256 hashes remained unchanged; no trash operation was performed.
+  - Navigated to Scan History, verified the persisted row and detail metrics (`Groups: 1`,
+    `Reclaimable: 820 B`, `Duplicates: completed`), closed the app gracefully, relaunched,
+    and verified the same persisted history detail again.
+  - The final installed-app run verified the release with startup logging, the native folder
+    picker, cancellation without trashing files, and restart persistence in one clean
+    install/session. The initial packaged-app verification run also exercised the same
+    installed workflow and captured the screenshots under `docs/screenshots/`.
+- Accessibility automation:
+  - `bunx vitest run src/app/App.test.tsx src/features/history/HistoryPage.test.tsx src/features/duplicates/DuplicatesPage.test.tsx`:
+    passed during implementation. Axe found and the code fixes resolved an invalid list item
+    landmark structure in primary navigation and h6 heading-order issues in dashboard and
+    history detail.
+  - Tests log only the jsdom `HTMLCanvasElement.getContext()` advisory from axe's dependency;
+    no test failures occurred.
+
+### Known limitations
+
+- The installer is unsigned; SmartScreen warnings remain until a trusted code-signing
+  certificate is integrated into the release process. Auto-updates are not implemented.
+- Only Windows 10/11 x64 packaging/installed runtime was verified. Docker CI validates Linux
+  formatting, lint, typecheck, tests, and build only; native Linux/macOS desktop launch and
+  packaging are unverified.
+- The production frontend remains one main JS chunk (664.12 kB; gzip 194.78 kB) with a Vite
+  size advisory. The app is offline/local and the chunk was not split in M7.
+- Large-fixture measurements are a synthetic local debug-build probe, not a universal
+  performance guarantee across network drives, low-memory systems, or millions of entries.
+- Accessibility coverage is automated axe/keyboard testing plus structural fixes, not a manual
+  screen-reader certification across all assistive technologies.
+- History detail remains read-only; it cannot restore a stored scan into the live scanner.
+- Cleanup manual verification in M7 confirmed the destructive workflow up to the confirmation
+  dialog and cancellation. No additional M7 trash mutation was performed; earlier M5/M6 manual
+  verification exercised the actual Recycle Bin move with disposable fixtures, and the
+  repeat flow remains covered by Rust/UI tests.
+
 ## M6 - SQLite persistence and scan history
 
 Status: implemented, verified.

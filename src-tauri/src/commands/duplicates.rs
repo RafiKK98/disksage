@@ -1,3 +1,4 @@
+use crate::commands::validate_identifier;
 use crate::duplicate::{DuplicateOptions, detect_duplicates, failed_duplicate_report};
 use crate::errors::{AppError, AppResult};
 use crate::models::{
@@ -19,9 +20,7 @@ pub fn start_duplicate_detection(
     registry: State<'_, ScanRegistry>,
     scan_id: String,
 ) -> AppResult<DuplicateStartResponse> {
-    if scan_id.trim().is_empty() {
-        return Err(AppError::invalid_request("A scan identifier is required."));
-    }
+    validate_identifier(&scan_id, "scan identifier")?;
 
     let (result, cancellation) = match registry.begin_duplicate_detection(&scan_id) {
         Ok(started) => started,
@@ -52,7 +51,9 @@ pub fn start_duplicate_detection(
                     scan_id: progress_scan_id.clone(),
                     progress,
                 };
-                let _ = progress_app.emit(DUPLICATE_PROGRESS_EVENT, payload);
+                if let Err(error) = progress_app.emit(DUPLICATE_PROGRESS_EVENT, payload) {
+                    tracing::debug!(error = %error, "Failed to emit duplicate progress event.");
+                }
             };
 
             let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
@@ -71,26 +72,32 @@ pub fn start_duplicate_detection(
                 Ok(Err(error)) => {
                     failed_duplicate_report(thread_scan_id.clone(), scan_status, error.to_string())
                 }
-                Err(_) => failed_duplicate_report(
-                    thread_scan_id.clone(),
-                    scan_status,
-                    "Duplicate detection stopped unexpectedly.",
-                ),
+                Err(_) => {
+                    tracing::error!(scan_id = %thread_scan_id, "Duplicate detection worker panicked.");
+                    failed_duplicate_report(
+                        thread_scan_id.clone(),
+                        scan_status,
+                        "Duplicate detection stopped unexpectedly.",
+                    )
+                }
             };
             let finished_status = report.status;
-            let accepted = registry_handle.complete_duplicate_detection(
+            let (accepted, persistence_warning) = registry_handle.finish_duplicate_detection(
                 &thread_scan_id,
                 &worker_cancellation,
                 report,
             );
-            if accepted {
-                let _ = finish_app.emit(
+            if accepted
+                && let Err(error) = finish_app.emit(
                     DUPLICATE_FINISHED_EVENT,
                     DuplicateFinishedEvent {
                         scan_id: thread_scan_id,
                         status: finished_status,
+                        persistence_warning,
                     },
-                );
+                )
+            {
+                tracing::warn!(error = %error, "Failed to emit duplicate completion event.");
             }
         });
 
@@ -110,9 +117,7 @@ pub fn cancel_duplicate_detection(
     registry: State<'_, ScanRegistry>,
     scan_id: String,
 ) -> AppResult<CancelDuplicateResponse> {
-    if scan_id.trim().is_empty() {
-        return Err(AppError::invalid_request("A scan identifier is required."));
-    }
+    validate_identifier(&scan_id, "scan identifier")?;
 
     let cancellation_requested = registry.cancel_duplicate_detection(&scan_id);
 
@@ -127,9 +132,7 @@ pub fn get_duplicate_report(
     registry: State<'_, ScanRegistry>,
     scan_id: String,
 ) -> AppResult<DuplicateReport> {
-    if scan_id.trim().is_empty() {
-        return Err(AppError::invalid_request("A scan identifier is required."));
-    }
+    validate_identifier(&scan_id, "scan identifier")?;
 
     registry
         .get_duplicate_report(&scan_id)

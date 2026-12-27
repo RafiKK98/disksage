@@ -913,9 +913,11 @@ function DuplicateGroups({
 function DuplicateReportContent({
   report,
   scanReport,
+  persistenceWarning,
 }: {
   report: DuplicateReport;
   scanReport: ScanReport;
+  persistenceWarning?: string | null;
 }) {
   const { state: cleanupState, startCleanup, cancelCleanup, clearResult } = useCleanup();
   const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(() => new Set<string>());
@@ -1010,6 +1012,7 @@ function DuplicateReportContent({
   return (
     <Stack spacing={2}>
       <ReportHeader report={report} scanReport={scanReport} />
+      {persistenceWarning && <Alert severity="warning">{persistenceWarning}</Alert>}
       {report.status === "cancelled" && (
         <Alert severity="info">
           Duplicate detection was cancelled before all candidates were hashed. Only groups confirmed
@@ -1109,6 +1112,7 @@ export function DuplicatesPage() {
         key={duplicateState.report.scanId}
         report={duplicateState.report}
         scanReport={scanReport}
+        persistenceWarning={duplicateState.persistenceWarning}
       />
     );
   }

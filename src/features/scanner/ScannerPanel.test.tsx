@@ -316,6 +316,37 @@ describe("ScannerPanel", () => {
     expect(screen.getByRole("button", { name: "Start scan" })).toBeEnabled();
   });
 
+  it("keeps the scan result visible and shows a warning when history persistence fails", async () => {
+    const user = userEvent.setup();
+    invokeMock.mockImplementation((command) => {
+      if (command === "start_scan") {
+        return Promise.resolve({ scanId: "scan-1" });
+      }
+      if (command === "get_scan_report") {
+        return Promise.resolve(reportFor("completed", { totalBytes: 2048, durationMs: 50 }));
+      }
+      return Promise.reject(new Error(`Unexpected command: ${command}`));
+    });
+
+    renderPanel();
+    await chooseFolder(user, "C:\\fixtures\\demo");
+    await user.click(screen.getByRole("button", { name: "Start scan" }));
+    await waitFor(() => expect(eventHandlers["scan-finished"]).toBeDefined());
+    act(() => {
+      emitEvent("scan-finished", {
+        scanId: "scan-1",
+        status: "completed",
+        persistenceWarning: "The scan result could not be saved to scan history.",
+      });
+    });
+
+    expect(await screen.findByText("Completed")).toBeInTheDocument();
+    expect(screen.getByText("2.0 KB")).toBeInTheDocument();
+    expect(
+      screen.getByText("The scan result could not be saved to scan history."),
+    ).toBeInTheDocument();
+  });
+
   it("displays partial scan warnings and filesystem issue details", async () => {
     const user = userEvent.setup();
     invokeMock.mockImplementation((command) => {

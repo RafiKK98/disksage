@@ -308,10 +308,20 @@ function FinishedStateDetails({
   state: Exclude<ScannerRunState, { status: "idle" | "scanning" }>;
 }) {
   if (state.status === "failed") {
-    return <Alert severity="error">{state.error}</Alert>;
+    return (
+      <Stack spacing={2}>
+        <Alert severity="error">{state.error}</Alert>
+        {state.persistenceWarning && <Alert severity="warning">{state.persistenceWarning}</Alert>}
+      </Stack>
+    );
   }
 
-  return <FinishedDetails state={state} />;
+  return (
+    <Stack spacing={2}>
+      {state.persistenceWarning && <Alert severity="warning">{state.persistenceWarning}</Alert>}
+      <FinishedDetails state={state} />
+    </Stack>
+  );
 }
 
 export function ScannerPanel() {

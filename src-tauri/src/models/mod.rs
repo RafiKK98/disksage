@@ -21,11 +21,11 @@ pub use duplicate::{
     DuplicateStartResponse, DuplicateStatus,
 };
 pub use history::{
-    ClearHistoryResponse, HistoryListQuery, HistoryScanItem, HistorySort, ScanHistoryDetail,
-    ScanHistoryPage,
+    ClearHistoryResponse, HISTORY_CLEANUP_REPORT_LIMIT, HISTORY_SEARCH_MAX_CHARS, HistoryListQuery,
+    HistoryScanItem, HistorySort, ScanHistoryDetail, ScanHistoryPage,
 };
 pub use scan::{
-    CancelScanResponse, ScanEntry, ScanEntryKind, ScanFinishedEvent, ScanIssue, ScanIssueKind,
-    ScanProgress, ScanProgressEvent, ScanReport, ScanResult, ScanStartResponse, ScanStatus,
-    ScanSummary,
+    CancelScanResponse, SCAN_REPORT_ISSUE_LIMIT, ScanEntry, ScanEntryKind, ScanFinishedEvent,
+    ScanIssue, ScanIssueKind, ScanProgress, ScanProgressEvent, ScanReport, ScanResult,
+    ScanStartResponse, ScanStatus, ScanSummary,
 };

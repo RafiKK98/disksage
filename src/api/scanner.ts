@@ -51,6 +51,7 @@ export interface ScanProgressEvent extends ScanProgress {
 export interface ScanFinishedEvent {
   scanId: string;
   status: ScanStatus;
+  persistenceWarning?: string;
 }
 
 export interface ScanStartResponse {
@@ -173,6 +174,22 @@ function requireNullableString(
   throw invalidResponse(`The desktop backend returned an unexpected ${context} field: ${field}.`);
 }
 
+function requireOptionalString(
+  record: Record<string, unknown>,
+  field: string,
+  context: string,
+): string | undefined {
+  const value = record[field];
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value === "string") {
+    return value;
+  }
+
+  throw invalidResponse(`The desktop backend returned an unexpected ${context} field: ${field}.`);
+}
+
 function requireNullableInteger(
   record: Record<string, unknown>,
   field: string,
@@ -274,10 +291,12 @@ export function parseScanProgressEvent(payload: unknown): ScanProgressEvent {
 export function parseScanFinishedEvent(payload: unknown): ScanFinishedEvent {
   const record = requireRecord(payload, "scan completion");
   const context = "scan completion";
+  const persistenceWarning = requireOptionalString(record, "persistenceWarning", context);
 
   return {
     scanId: requireString(record, "scanId", context),
     status: requireScanStatus(record, "status", context),
+    ...(persistenceWarning === undefined ? {} : { persistenceWarning }),
   };
 }
 
@@ -312,7 +331,7 @@ function parseScanIssue(payload: unknown): ScanIssue {
   };
 }
 
-function parseScanSummary(payload: unknown): ScanSummary {
+export function parseScanSummary(payload: unknown): ScanSummary {
   const record = requireRecord(payload, "scan summary");
   const context = "scan summary";
 

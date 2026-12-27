@@ -74,6 +74,7 @@ export interface CleanupFinishedEvent {
   cleanupId: string;
   scanId: string;
   status: CleanupStatus;
+  persistenceWarning?: string;
 }
 
 export interface CleanupStartResponse {
@@ -145,6 +146,22 @@ function requireNonEmptyString(
   }
 
   return value;
+}
+
+function requireOptionalString(
+  record: Record<string, unknown>,
+  field: string,
+  context: string,
+): string | undefined {
+  const value = record[field];
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value === "string") {
+    return value;
+  }
+
+  throw invalidResponse(`The desktop backend returned an unexpected ${context} field: ${field}.`);
 }
 
 function requireNullableString(
@@ -273,11 +290,13 @@ export function parseCleanupProgressEvent(payload: unknown): CleanupProgressEven
 export function parseCleanupFinishedEvent(payload: unknown): CleanupFinishedEvent {
   const record = requireRecord(payload, "cleanup completion");
   const context = "cleanup completion";
+  const persistenceWarning = requireOptionalString(record, "persistenceWarning", context);
 
   return {
     cleanupId: requireNonEmptyString(record, "cleanupId", context),
     scanId: requireNonEmptyString(record, "scanId", context),
     status: requireEnum(record, "status", context, CLEANUP_STATUSES),
+    ...(persistenceWarning === undefined ? {} : { persistenceWarning }),
   };
 }
 

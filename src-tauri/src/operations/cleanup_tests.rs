@@ -7,6 +7,14 @@ use crate::operations::trash::{TrashError, TrashErrorKind};
 use crate::scanner::test_support::{create_directory_link, remove_directory_link};
 use std::sync::{Arc, Mutex};
 
+struct NoopBackend;
+
+impl TrashBackend for NoopBackend {
+    fn move_to_trash(&self, _path: &Path) -> Result<(), TrashError> {
+        Ok(())
+    }
+}
+
 struct FakeBackend {
     calls: Mutex<Vec<PathBuf>>,
     fail_name: Option<String>,
@@ -356,6 +364,56 @@ fn cleanup_moves_selected_copy_and_reclaims_its_size() {
     assert_eq!(backend.calls().len(), 1);
     assert!(!progress.is_empty());
     assert_eq!(progress.last().map(|item| item.processed_targets), Some(1));
+}
+
+#[test]
+fn cleanup_does_not_claim_success_when_the_selected_file_remains_present() {
+    let temp = tempfile::tempdir().expect("temp directory should exist");
+    let original = write_fixture(temp.path(), "original.txt", b"duplicate bytes");
+    let copy = write_fixture(temp.path(), "copy.txt", b"duplicate bytes");
+    let result = fixture_result("scan-1", temp.path(), &["original.txt", "copy.txt"]);
+    let group = fixture_group("group-1", temp.path(), &["original.txt", "copy.txt"]);
+    let report = fixture_report(&result.scan_id, vec![group.clone()]);
+    let plan = plan_for(&result, &report, &[target_for(&group, "copy.txt")]);
+
+    let cleanup = execute_cleanup(&plan, &NoopBackend, &CancellationToken::new(), |_| {});
+
+    assert_eq!(cleanup.status, CleanupStatus::Failed);
+    assert_eq!(cleanup.trashed_count, 0);
+    assert_eq!(cleanup.failed_count, 1);
+    assert_eq!(cleanup.reclaimable_bytes, 0);
+    assert_eq!(
+        cleanup.outcomes[0].reason,
+        Some(CleanupFailureReason::TrashFailed)
+    );
+    assert!(
+        cleanup.outcomes[0]
+            .message
+            .as_deref()
+            .unwrap_or_default()
+            .contains("still present")
+    );
+    assert!(original.exists());
+    assert!(copy.exists());
+}
+
+#[test]
+fn path_verification_distinguishes_present_absent_and_io_errors() {
+    let temp = tempfile::tempdir().expect("temp directory should exist");
+    let file = write_fixture(temp.path(), "present.txt", b"bytes");
+    let folder = temp.path().join("folder");
+    fs::create_dir(&folder).expect("fixture directory should be created");
+
+    assert!(path_still_exists(&file).expect("present file should verify"));
+    assert!(path_still_exists(&folder).expect("present directory should verify"));
+    fs::remove_file(&file).expect("fixture file should be removed");
+    assert!(!path_still_exists(&file).expect("removed file should be absent"));
+    assert!(
+        !path_still_exists(&folder.join("missing.txt")).expect("missing path should be absent")
+    );
+
+    let invalid = Path::new("invalid\0path");
+    assert!(path_still_exists(invalid).is_err());
 }
 
 #[test]

@@ -7,6 +7,9 @@ use crate::models::{
 };
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
+
+use crate::storage::{HistoryStore, database::open_in_memory};
 
 fn fixture_result(scan_id: &str, root: &Path) -> ScanResult {
     let files = [("a.txt", 4_u64), ("b.txt", 4_u64)];
@@ -308,9 +311,156 @@ fn evicting_a_scan_cancels_active_cleanup_but_preserves_finished_outcomes() {
     assert!(registration.cancellation.is_cancelled());
     assert!(registry.get_report(&scan_id, 10).is_none());
     assert!(registry.get_duplicate_report(&scan_id).is_none());
-    assert!(registry.complete_cleanup(&cleanup_id, trashed_copy_report(&scan_id)));
-    assert!(registry.get_cleanup_result(&cleanup_id).is_some());
+    let report = trashed_copy_report(&scan_id);
+    assert!(registry.finish_cleanup(&cleanup_id, report.clone()).0);
+    assert_eq!(registry.get_cleanup_result(&cleanup_id), Some(report));
+    assert!(registry.get_report(&scan_id, 10).is_none());
+    assert!(registry.get_duplicate_report(&scan_id).is_none());
     assert!(!registry.cleanup_in_progress(&scan_id));
+}
+
+#[test]
+fn late_duplicate_completion_after_eviction_is_rejected() {
+    let temp = tempfile::tempdir().expect("temp directory should exist");
+    let registry = ScanRegistry::new();
+    let (oldest_id, _token) = registry.create_session();
+    let oldest_result = fixture_result(&oldest_id, temp.path());
+    let oldest_analysis = analyze_entries(&oldest_result.entries);
+    registry.complete_session(&oldest_id, oldest_result, oldest_analysis);
+    let (_result, duplicate_token) = registry
+        .begin_duplicate_detection(&oldest_id)
+        .expect("completed scan should start duplicate detection");
+
+    for _ in 0..MAX_COMPLETED_SESSIONS {
+        let (scan_id, _token) = registry.create_session();
+        let result = fixture_result(&scan_id, temp.path());
+        let analysis = analyze_entries(&result.entries);
+        registry.complete_session(&scan_id, result, analysis);
+    }
+
+    let (accepted, warning) = registry.finish_duplicate_detection(
+        &oldest_id,
+        &duplicate_token,
+        fixture_report(&oldest_id),
+    );
+    assert!(!accepted);
+    assert!(warning.is_none());
+    assert!(registry.get_duplicate_report(&oldest_id).is_none());
+}
+
+fn failing_store(trigger_sql: &str) -> Arc<HistoryStore> {
+    let conn = open_in_memory().expect("in-memory database should open");
+    conn.execute_batch(trigger_sql)
+        .expect("failure trigger should be installed");
+    Arc::new(HistoryStore::new(conn))
+}
+
+#[test]
+fn scan_persistence_failure_keeps_cached_result_and_returns_warning() {
+    let temp = tempfile::tempdir().expect("temp directory should exist");
+    let store = failing_store(
+        "CREATE TRIGGER fail_scan_insert BEFORE INSERT ON scans \
+         BEGIN SELECT RAISE(FAIL, 'simulated scan write failure'); END;",
+    );
+    let registry = ScanRegistry::with_store(store);
+    let (scan_id, _token) = registry.create_session();
+    let result = fixture_result(&scan_id, temp.path());
+    let analysis = analyze_entries(&result.entries);
+
+    let (_, warning) = registry.finish_session(&scan_id, result, analysis);
+
+    let warning = warning.expect("persistence failure should be surfaced");
+    assert!(warning.contains("simulated scan write failure"));
+    assert!(registry.get_report(&scan_id, 10).is_some());
+}
+
+#[test]
+fn duplicate_persistence_failure_keeps_cached_report_and_returns_warning() {
+    let temp = tempfile::tempdir().expect("temp directory should exist");
+    let store = Arc::new(HistoryStore::new(
+        open_in_memory().expect("in-memory database should open"),
+    ));
+    let registry = ScanRegistry::with_store(store.clone());
+    let (scan_id, _token) = registry.create_session();
+    let result = fixture_result(&scan_id, temp.path());
+    let analysis = analyze_entries(&result.entries);
+    assert!(
+        registry
+            .finish_session(&scan_id, result, analysis)
+            .1
+            .is_none()
+    );
+    let (_result, duplicate_token) = registry
+        .begin_duplicate_detection(&scan_id)
+        .expect("completed scan should allow duplicate detection");
+    store
+        .execute_batch_for_test(
+            "CREATE TRIGGER fail_duplicate_insert BEFORE INSERT ON duplicate_reports \
+             BEGIN SELECT RAISE(FAIL, 'simulated duplicate write failure'); END;",
+        )
+        .unwrap();
+
+    let report = fixture_report(&scan_id);
+    let (accepted, warning) =
+        registry.finish_duplicate_detection(&scan_id, &duplicate_token, report.clone());
+
+    assert!(accepted);
+    assert!(
+        warning
+            .expect("persistence failure should be surfaced")
+            .contains("simulated duplicate write failure")
+    );
+    assert_eq!(registry.get_duplicate_report(&scan_id), Some(report));
+}
+
+#[test]
+fn cleanup_persistence_failure_keeps_cached_report_and_returns_warning() {
+    let temp = tempfile::tempdir().expect("temp directory should exist");
+    let store = Arc::new(HistoryStore::new(
+        open_in_memory().expect("in-memory database should open"),
+    ));
+    let registry = ScanRegistry::with_store(store.clone());
+    let (scan_id, _token) = registry.create_session();
+    let result = fixture_result(&scan_id, temp.path());
+    let analysis = analyze_entries(&result.entries);
+    assert!(
+        registry
+            .finish_session(&scan_id, result, analysis)
+            .1
+            .is_none()
+    );
+    let (_result, duplicate_token) = registry
+        .begin_duplicate_detection(&scan_id)
+        .expect("completed scan should allow duplicate detection");
+    assert!(
+        registry
+            .finish_duplicate_detection(&scan_id, &duplicate_token, fixture_report(&scan_id))
+            .0
+    );
+    let registration = registry
+        .begin_cleanup(&scan_id, &[target("b.txt")])
+        .expect("cleanup should start");
+    store
+        .execute_batch_for_test(
+            "CREATE TRIGGER fail_cleanup_insert BEFORE INSERT ON cleanups \
+             BEGIN SELECT RAISE(FAIL, 'simulated cleanup write failure'); END;",
+        )
+        .unwrap();
+
+    let report = trashed_copy_report(&scan_id);
+    let (accepted, warning) =
+        registry.finish_cleanup(&registration.plan.cleanup_id, report.clone());
+
+    assert!(accepted);
+    assert!(
+        warning
+            .expect("persistence failure should be surfaced")
+            .contains("simulated cleanup write failure")
+    );
+    assert_eq!(
+        registry.get_cleanup_result(&registration.plan.cleanup_id),
+        Some(report)
+    );
 }
 
 #[test]

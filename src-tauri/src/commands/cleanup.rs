@@ -1,9 +1,12 @@
+use crate::commands::{MAX_IDENTIFIER_CHARS, MAX_ROOT_PATH_CHARS, validate_identifier};
 use crate::errors::{AppError, AppResult};
 use crate::models::{
     CancelCleanupResponse, CleanupFinishedEvent, CleanupProgressEvent, CleanupReport,
     CleanupStartResponse, CleanupTarget,
 };
-use crate::operations::{SystemTrashBackend, execute_cleanup, failed_cleanup_report};
+use crate::operations::{
+    MAX_CLEANUP_TARGETS, SystemTrashBackend, execute_cleanup, failed_cleanup_report,
+};
 use crate::scanner::ScanRegistry;
 use std::panic::{self, AssertUnwindSafe};
 use std::thread;
@@ -19,8 +22,34 @@ pub fn start_cleanup(
     scan_id: String,
     targets: Vec<CleanupTarget>,
 ) -> AppResult<CleanupStartResponse> {
-    if scan_id.trim().is_empty() {
-        return Err(AppError::invalid_request("A scan identifier is required."));
+    validate_identifier(&scan_id, "scan identifier")?;
+    if targets.is_empty() {
+        return Err(AppError::invalid_request(
+            "Select at least one file to move to the trash.",
+        ));
+    }
+    if targets.len() > MAX_CLEANUP_TARGETS {
+        return Err(AppError::invalid_request(format!(
+            "A cleanup can include at most {MAX_CLEANUP_TARGETS} files."
+        )));
+    }
+    for target in &targets {
+        if target.group_hash.is_empty()
+            || target.group_hash.chars().count() > MAX_IDENTIFIER_CHARS
+            || target.group_hash.chars().any(char::is_control)
+        {
+            return Err(AppError::invalid_request(
+                "A cleanup target has an invalid duplicate group identifier.",
+            ));
+        }
+        if target.relative_path.is_empty()
+            || target.relative_path.chars().count() > MAX_ROOT_PATH_CHARS
+            || target.relative_path.contains('\0')
+        {
+            return Err(AppError::invalid_request(
+                "A cleanup target has an invalid relative path.",
+            ));
+        }
     }
 
     let registration = registry
@@ -48,7 +77,9 @@ pub fn start_cleanup(
                     scan_id: progress_scan_id.clone(),
                     progress,
                 };
-                let _ = progress_app.emit(CLEANUP_PROGRESS_EVENT, payload);
+                if let Err(error) = progress_app.emit(CLEANUP_PROGRESS_EVENT, payload) {
+                    tracing::debug!(error = %error, "Failed to emit cleanup progress event.");
+                }
             };
 
             let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
@@ -61,22 +92,29 @@ pub fn start_cleanup(
             }));
             let report = match outcome {
                 Ok(report) => report,
-                Err(_) => failed_cleanup_report(
-                    &plan,
-                    "Cleanup stopped unexpectedly before all outcomes could be confirmed. Review the selected files before trying again.",
-                ),
+                Err(_) => {
+                    tracing::error!(cleanup_id = %thread_cleanup_id, "Cleanup worker panicked.");
+                    failed_cleanup_report(
+                        &plan,
+                        "Cleanup stopped unexpectedly before all outcomes could be confirmed. Review the selected files before trying again.",
+                    )
+                }
             };
             let finished_status = report.status;
-            let accepted = registry_handle.complete_cleanup(&thread_cleanup_id, report);
-            if accepted {
-                let _ = finish_app.emit(
+            let (accepted, persistence_warning) =
+                registry_handle.finish_cleanup(&thread_cleanup_id, report);
+            if accepted
+                && let Err(error) = finish_app.emit(
                     CLEANUP_FINISHED_EVENT,
                     CleanupFinishedEvent {
                         cleanup_id: thread_cleanup_id,
                         scan_id: thread_scan_id,
                         status: finished_status,
+                        persistence_warning,
                     },
-                );
+                )
+            {
+                tracing::warn!(error = %error, "Failed to emit cleanup completion event.");
             }
         });
 
@@ -100,11 +138,7 @@ pub fn cancel_cleanup(
     registry: State<'_, ScanRegistry>,
     cleanup_id: String,
 ) -> AppResult<CancelCleanupResponse> {
-    if cleanup_id.trim().is_empty() {
-        return Err(AppError::invalid_request(
-            "A cleanup identifier is required.",
-        ));
-    }
+    validate_identifier(&cleanup_id, "cleanup identifier")?;
 
     let cancellation_requested = registry.cancel_cleanup(&cleanup_id);
 
@@ -119,11 +153,7 @@ pub fn get_cleanup_result(
     registry: State<'_, ScanRegistry>,
     cleanup_id: String,
 ) -> AppResult<CleanupReport> {
-    if cleanup_id.trim().is_empty() {
-        return Err(AppError::invalid_request(
-            "A cleanup identifier is required.",
-        ));
-    }
+    validate_identifier(&cleanup_id, "cleanup identifier")?;
 
     registry
         .get_cleanup_result(&cleanup_id)

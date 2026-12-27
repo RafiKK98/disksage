@@ -115,9 +115,14 @@ export function ScannerProvider({ children }: { children: ReactNode }) {
           status: "failed",
           error: report.failureMessage ?? "The scan failed.",
           result: report,
+          persistenceWarning: event.persistenceWarning ?? null,
         });
       } else {
-        setState({ status: report.summary.status, result: report });
+        setState({
+          status: report.summary.status,
+          result: report,
+          persistenceWarning: event.persistenceWarning ?? null,
+        });
       }
     } catch (error) {
       if (!mountedRef.current || activeScanIdRef.current !== event.scanId) {
@@ -377,7 +382,11 @@ export function ScannerProvider({ children }: { children: ReactNode }) {
             current.status === "cancelled") &&
           current.result.scanId === scanId
         ) {
-          return { status: resultStatus, result: report };
+          return {
+            status: resultStatus,
+            result: report,
+            persistenceWarning: current.persistenceWarning ?? null,
+          };
         }
         return current;
       });

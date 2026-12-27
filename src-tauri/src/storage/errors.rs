@@ -17,7 +17,9 @@ impl fmt::Display for StorageError {
             Self::Database(message) => write!(formatter, "Database error: {message}"),
             Self::InvalidQuery(message) => write!(formatter, "Invalid query: {message}"),
             Self::CorruptData(message) => write!(formatter, "Corrupt stored data: {message}"),
-            Self::UnsupportedSchema(message) => write!(formatter, "Unsupported database schema: {message}"),
+            Self::UnsupportedSchema(message) => {
+                write!(formatter, "Unsupported database schema: {message}")
+            }
         }
     }
 }
@@ -39,8 +41,12 @@ impl From<StorageError> for AppError {
         match error {
             StorageError::InvalidQuery(message) => Self::invalid_request(message),
             StorageError::Database(message) => Self::internal(format!("Storage error: {message}")),
-            StorageError::CorruptData(message) => Self::internal(format!("Stored data could not be parsed: {message}")),
-            StorageError::UnsupportedSchema(message) => Self::internal(format!("Database schema version is not supported: {message}")),
+            StorageError::CorruptData(message) => {
+                Self::internal(format!("Stored data could not be parsed: {message}"))
+            }
+            StorageError::UnsupportedSchema(message) => Self::internal(format!(
+                "Database schema version is not supported: {message}"
+            )),
         }
     }
 }

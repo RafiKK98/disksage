@@ -365,6 +365,7 @@ function CleanupFinished({
           moved to the system trash.
         </Typography>
         {state.refreshWarning && <Alert severity="warning">{state.refreshWarning}</Alert>}
+        {state.persistenceWarning && <Alert severity="warning">{state.persistenceWarning}</Alert>}
         <Box>
           <Typography variant="subtitle2" component="h3" sx={{ mb: 1 }}>
             File outcomes

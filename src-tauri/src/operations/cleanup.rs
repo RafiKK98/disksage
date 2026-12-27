@@ -365,22 +365,29 @@ fn execute_target<B: TrashBackend + ?Sized>(
         backend.move_to_trash(&snapshot.canonical_path)
     }));
     match trash_result {
-        Ok(Ok(())) => {
-            if path_still_exists(&snapshot.canonical_path) {
-                return failed_outcome(
-                    target,
-                    CleanupFailureReason::TrashFailed,
-                    "The file is still present after the trash operation.",
-                );
+        Ok(Ok(())) => match path_still_exists(&snapshot.canonical_path) {
+            Ok(false) => {
+                trash_records.push(TrashRecord {
+                    outcome_index,
+                    identity: snapshot.identity,
+                    link_count: snapshot.link_count,
+                    size_bytes: target.baseline.size_bytes,
+                });
+                trashed_outcome(target)
             }
-            trash_records.push(TrashRecord {
-                outcome_index,
-                identity: snapshot.identity,
-                link_count: snapshot.link_count,
-                size_bytes: target.baseline.size_bytes,
-            });
-            trashed_outcome(target)
-        }
+            Ok(true) => failed_outcome(
+                target,
+                CleanupFailureReason::TrashFailed,
+                "The file is still present after the trash operation.",
+            ),
+            Err(error) => failed_outcome(
+                target,
+                CleanupFailureReason::TrashFailed,
+                &format!(
+                    "The system trash reported success, but DiskSage could not verify that the file was removed: {error}"
+                ),
+            ),
+        },
         Ok(Err(error)) => {
             let (reason, message) = match error.kind {
                 TrashErrorKind::Unavailable => (
@@ -685,11 +692,11 @@ fn classify_io_failure(error: &std::io::Error, action: &str) -> CleanupFailure {
     }
 }
 
-fn path_still_exists(path: &Path) -> bool {
+fn path_still_exists(path: &Path) -> std::io::Result<bool> {
     match fs::symlink_metadata(path) {
-        Ok(_) => true,
-        Err(error) if error.kind() == ErrorKind::NotFound => false,
-        Err(_) => false,
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
     }
 }
 

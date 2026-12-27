@@ -143,6 +143,27 @@ describe("cleanup api", () => {
     expect(() => parseCleanupFinishedEvent({ cleanupId: "cleanup-1", scanId: "scan-1" })).toThrow(
       /status/,
     );
+    expect(
+      parseCleanupFinishedEvent({
+        cleanupId: "cleanup-1",
+        scanId: "scan-1",
+        status: "failed",
+        persistenceWarning: "History is read-only.",
+      }),
+    ).toEqual({
+      cleanupId: "cleanup-1",
+      scanId: "scan-1",
+      status: "failed",
+      persistenceWarning: "History is read-only.",
+    });
+    expect(() =>
+      parseCleanupFinishedEvent({
+        cleanupId: "cleanup-1",
+        scanId: "scan-1",
+        status: "failed",
+        persistenceWarning: {},
+      }),
+    ).toThrow(/persistenceWarning/);
   });
 
   it("rejects inconsistent cleanup report totals and invalid outcome values", () => {

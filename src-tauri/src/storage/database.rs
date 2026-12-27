@@ -106,10 +106,14 @@ mod tests {
     #[test]
     fn opens_in_memory_and_enforces_pragmas() {
         let conn = open_in_memory().expect("in-memory db should open");
-        let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        let version: i32 = conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
         assert_eq!(version, CURRENT_SCHEMA_VERSION);
 
-        let fk: i32 = conn.query_row("PRAGMA foreign_keys", [], |row| row.get(0)).unwrap();
+        let fk: i32 = conn
+            .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
+            .unwrap();
         assert_eq!(fk, 1);
     }
 }

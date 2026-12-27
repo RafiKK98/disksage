@@ -141,7 +141,7 @@ function Consumer() {
       )}
       {state.status === "finished" && (
         <span data-testid="finished">
-          {`${state.report.cleanupId}|${state.report.status}|${state.refreshWarning ?? "none"}`}
+          {`${state.report.cleanupId}|${state.report.status}|${state.refreshWarning ?? "none"}|${state.persistenceWarning ?? "none"}`}
         </span>
       )}
       {state.status === "error" && <span data-testid="error">{state.error}</span>}
@@ -235,6 +235,7 @@ describe("CleanupProvider", () => {
         cleanupId: "cleanup-1",
         scanId: "scan-1",
         status: "completed",
+        persistenceWarning: "The cleanup report could not be saved to history.",
       });
     });
     expect(screen.getByTestId("status")).toHaveTextContent("starting");
@@ -250,7 +251,9 @@ describe("CleanupProvider", () => {
     await waitFor(() => {
       expect(screen.getByTestId("status")).toHaveTextContent("finished");
     });
-    expect(screen.getByTestId("finished")).toHaveTextContent("cleanup-1|completed|none");
+    expect(screen.getByTestId("finished")).toHaveTextContent(
+      "cleanup-1|completed|none|The cleanup report could not be saved to history.",
+    );
     expect(invokeMock).toHaveBeenCalledWith("get_cleanup_result", {
       cleanupId: "cleanup-1",
     });

@@ -2,11 +2,65 @@ use crate::models::{
     ExtensionUsage, FileCategory, FileCategoryUsage, LargestDirectory, LargestFile, ScanEntry,
     ScanEntryKind, StorageAnalysis,
 };
-use std::collections::HashMap;
+use std::cmp::Ordering;
+use std::collections::{BinaryHeap, HashMap};
 
 pub const MAX_LARGEST_FILES: usize = 100;
 pub const MAX_LARGEST_DIRECTORIES: usize = 50;
 pub const MAX_TOP_EXTENSIONS: usize = 20;
+
+struct RankedFile(LargestFile);
+
+impl PartialEq for RankedFile {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for RankedFile {}
+
+impl PartialOrd for RankedFile {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for RankedFile {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other
+            .0
+            .size_bytes
+            .cmp(&self.0.size_bytes)
+            .then_with(|| self.0.relative_path.cmp(&other.0.relative_path))
+    }
+}
+
+struct RankedDirectory(LargestDirectory);
+
+impl PartialEq for RankedDirectory {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for RankedDirectory {}
+
+impl PartialOrd for RankedDirectory {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for RankedDirectory {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other
+            .0
+            .total_bytes
+            .cmp(&self.0.total_bytes)
+            .then_with(|| other.0.file_count.cmp(&self.0.file_count))
+            .then_with(|| self.0.relative_path.cmp(&other.0.relative_path))
+    }
+}
 
 fn normalize_extension(extension: Option<&str>) -> Option<String> {
     extension
@@ -63,7 +117,8 @@ pub fn analyze_entries(entries: &[ScanEntry]) -> StorageAnalysis {
     let mut zero_byte_file_count = 0_u64;
     let mut category_totals: HashMap<FileCategory, (u64, u64)> = HashMap::new();
     let mut extension_totals: HashMap<Option<String>, (u64, u64)> = HashMap::new();
-    let mut largest_files = Vec::new();
+    let mut largest_files: BinaryHeap<RankedFile> =
+        BinaryHeap::with_capacity(MAX_LARGEST_FILES + 1);
 
     for entry in entries
         .iter()
@@ -86,14 +141,32 @@ pub fn analyze_entries(entries: &[ScanEntry]) -> StorageAnalysis {
         extension_total.0 = extension_total.0.saturating_add(1);
         extension_total.1 = extension_total.1.saturating_add(entry.size_bytes);
 
-        largest_files.push(LargestFile {
-            relative_path: entry.relative_path.clone(),
-            name: entry.name.clone(),
-            extension,
-            category,
-            size_bytes: entry.size_bytes,
-            modified_at_ms: entry.modified_at_ms,
-        });
+        let is_candidate = largest_files.len() < MAX_LARGEST_FILES
+            || largest_files.peek().is_none_or(|worst| {
+                entry.size_bytes > worst.0.size_bytes
+                    || (entry.size_bytes == worst.0.size_bytes
+                        && entry.relative_path < worst.0.relative_path)
+            });
+        if is_candidate {
+            let candidate = RankedFile(LargestFile {
+                relative_path: entry.relative_path.clone(),
+                name: entry.name.clone(),
+                extension,
+                category,
+                size_bytes: entry.size_bytes,
+                modified_at_ms: entry.modified_at_ms,
+            });
+            if largest_files.len() < MAX_LARGEST_FILES {
+                largest_files.push(candidate);
+            } else if let Some(worst) = largest_files.peek()
+                && (candidate.0.size_bytes > worst.0.size_bytes
+                    || (candidate.0.size_bytes == worst.0.size_bytes
+                        && candidate.0.relative_path < worst.0.relative_path))
+            {
+                largest_files.pop();
+                largest_files.push(candidate);
+            }
+        }
 
         let mut current_path = entry.relative_path.as_str();
         while let Some((parent, _)) = current_path.rsplit_once('/') {
@@ -147,6 +220,10 @@ pub fn analyze_entries(entries: &[ScanEntry]) -> StorageAnalysis {
     });
     top_extensions.truncate(MAX_TOP_EXTENSIONS);
 
+    let mut largest_files = largest_files
+        .into_iter()
+        .map(|ranked| ranked.0)
+        .collect::<Vec<_>>();
     largest_files.sort_by(|left, right| {
         right
             .size_bytes
@@ -155,15 +232,31 @@ pub fn analyze_entries(entries: &[ScanEntry]) -> StorageAnalysis {
     });
     largest_files.truncate(MAX_LARGEST_FILES);
 
-    let mut largest_directories = directory_totals
+    let mut directory_heap: BinaryHeap<RankedDirectory> =
+        BinaryHeap::with_capacity(MAX_LARGEST_DIRECTORIES + 1);
+    for (relative_path, (total_bytes, file_count)) in directory_totals {
+        let candidate = RankedDirectory(LargestDirectory {
+            relative_path,
+            total_bytes,
+            file_count,
+        });
+        if directory_heap.len() < MAX_LARGEST_DIRECTORIES {
+            directory_heap.push(candidate);
+        } else if let Some(worst) = directory_heap.peek()
+            && (candidate.0.total_bytes > worst.0.total_bytes
+                || (candidate.0.total_bytes == worst.0.total_bytes
+                    && candidate.0.file_count > worst.0.file_count)
+                || (candidate.0.total_bytes == worst.0.total_bytes
+                    && candidate.0.file_count == worst.0.file_count
+                    && candidate.0.relative_path < worst.0.relative_path))
+        {
+            directory_heap.pop();
+            directory_heap.push(candidate);
+        }
+    }
+    let mut largest_directories = directory_heap
         .into_iter()
-        .map(
-            |(relative_path, (total_bytes, file_count))| LargestDirectory {
-                relative_path,
-                total_bytes,
-                file_count,
-            },
-        )
+        .map(|ranked| ranked.0)
         .collect::<Vec<_>>();
     largest_directories.sort_by(|left, right| {
         right
@@ -542,6 +635,51 @@ mod tests {
             .expect("other category should be present");
         assert_eq!(other.file_count, 50);
         assert_eq!(other.total_bytes, (1_000..1_050_u64).sum::<u64>());
+    }
+
+    #[test]
+    fn bounded_largest_lists_keep_lexicographically_first_ties() {
+        let mut entries = vec![directory(".")];
+        for index in 0..250 {
+            let directory_path = format!("dir-{index:03}");
+            entries.push(directory(&directory_path));
+            entries.push(file(
+                &format!("{directory_path}/file-{index:03}.dat"),
+                Some("dat"),
+                42,
+                None,
+            ));
+        }
+
+        let analysis = analyze_entries(&entries);
+
+        assert_eq!(analysis.file_count, 250);
+        assert_eq!(analysis.largest_files.len(), MAX_LARGEST_FILES);
+        assert_eq!(
+            analysis.largest_files[0].relative_path,
+            "dir-000/file-000.dat"
+        );
+        assert_eq!(
+            analysis.largest_files[99].relative_path,
+            "dir-099/file-099.dat"
+        );
+        assert_eq!(analysis.largest_directories.len(), MAX_LARGEST_DIRECTORIES);
+        assert_eq!(analysis.largest_directories[0].relative_path, "dir-000");
+        assert_eq!(analysis.largest_directories[49].relative_path, "dir-049");
+        assert!(
+            analysis
+                .largest_directories
+                .iter()
+                .all(|directory| directory.total_bytes == 42 && directory.file_count == 1)
+        );
+        assert_eq!(
+            analysis
+                .largest_files
+                .iter()
+                .map(|file| file.size_bytes)
+                .sum::<u64>(),
+            4_200
+        );
     }
 
     #[test]

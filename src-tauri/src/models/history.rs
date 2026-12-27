@@ -1,19 +1,20 @@
-use super::{CleanupReport, DuplicateReport, DuplicateStatus, ScanIssue, ScanReport, ScanStatus, ScanSummary, StorageAnalysis};
+use super::{
+    CleanupReport, DuplicateReport, DuplicateStatus, ScanIssue, ScanReport, ScanStatus,
+    ScanSummary, StorageAnalysis,
+};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub const HISTORY_CLEANUP_REPORT_LIMIT: usize = 20;
+pub const HISTORY_SEARCH_MAX_CHARS: usize = 256;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HistorySort {
+    #[default]
     StartedDesc,
     StartedAsc,
     TotalBytesDesc,
     FileCountDesc,
-}
-
-impl Default for HistorySort {
-    fn default() -> Self {
-        Self::StartedDesc
-    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -58,6 +59,7 @@ pub struct ScanHistoryDetail {
     pub failure_message: Option<String>,
     pub duplicate_report: Option<DuplicateReport>,
     pub cleanup_reports: Vec<CleanupReport>,
+    pub total_cleanup_count: u64,
     pub persisted_at_ms: i64,
     pub updated_at_ms: i64,
 }

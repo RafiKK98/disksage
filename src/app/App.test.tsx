@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { expectNoAccessibilityViolations } from "../test/accessibility";
 import App from "./App";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -71,6 +72,28 @@ describe("App", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText("Planned for M4")).not.toBeInTheDocument();
+  });
+
+  it("supports keyboard navigation with accessible landmarks", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<App />);
+
+    expect(await screen.findByRole("banner")).toBeInTheDocument();
+    expect(screen.getByRole("main")).toBeInTheDocument();
+    await expectNoAccessibilityViolations(container);
+
+    const navigation = screen.getByRole("navigation", { name: "Primary navigation" });
+    const largeFiles = within(navigation).getByRole("button", { name: "Large Files" });
+    largeFiles.focus();
+    await user.keyboard("{Enter}");
+
+    expect(screen.getByRole("heading", { level: 1, name: "Large Files" })).toBeInTheDocument();
+    expect(largeFiles).toHaveAttribute("aria-current", "page");
+
+    const themeButton = screen.getByRole("button", { name: "Switch to dark theme" });
+    themeButton.focus();
+    await user.keyboard(" ");
+    expect(screen.getByRole("button", { name: "Switch to light theme" })).toBeInTheDocument();
   });
 
   it("toggles and persists the theme preference", async () => {

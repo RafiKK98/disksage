@@ -79,7 +79,9 @@ export function DashboardPage() {
                 <CheckCircleRoundedIcon />
               </Box>
               <Box>
-                <Typography variant="h6">Application status</Typography>
+                <Typography variant="h6" component="h2">
+                  Application status
+                </Typography>
                 <Typography variant="body2" color="text.secondary">
                   Live response from the Rust backend.
                 </Typography>

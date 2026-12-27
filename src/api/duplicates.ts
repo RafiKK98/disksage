@@ -71,6 +71,7 @@ export interface DuplicateProgressEvent extends DuplicateProgress {
 export interface DuplicateFinishedEvent {
   scanId: string;
   status: DuplicateStatus;
+  persistenceWarning?: string;
 }
 
 export interface DuplicateStartResponse {
@@ -132,6 +133,22 @@ function requireNullableString(
 ): string | null {
   const value = record[field];
   if (value === null || typeof value === "string") {
+    return value;
+  }
+
+  throw invalidResponse(`The desktop backend returned an unexpected ${context} field: ${field}.`);
+}
+
+function requireOptionalString(
+  record: Record<string, unknown>,
+  field: string,
+  context: string,
+): string | undefined {
+  const value = record[field];
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value === "string") {
     return value;
   }
 
@@ -239,10 +256,12 @@ export function parseDuplicateProgressEvent(payload: unknown): DuplicateProgress
 export function parseDuplicateFinishedEvent(payload: unknown): DuplicateFinishedEvent {
   const record = requireRecord(payload, "duplicate completion");
   const context = "duplicate completion";
+  const persistenceWarning = requireOptionalString(record, "persistenceWarning", context);
 
   return {
     scanId: requireString(record, "scanId", context),
     status: requireDuplicateStatus(record, "status", context),
+    ...(persistenceWarning === undefined ? {} : { persistenceWarning }),
   };
 }
 

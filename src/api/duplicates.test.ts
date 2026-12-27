@@ -153,6 +153,24 @@ describe("duplicates api", () => {
       /status/,
     );
     expect(() => parseDuplicateReport({ ...reportPayload(), status: "unknown" })).toThrow(/status/);
+    expect(
+      parseDuplicateFinishedEvent({
+        scanId: "scan-1",
+        status: "completed",
+        persistenceWarning: "History is full.",
+      }),
+    ).toEqual({
+      scanId: "scan-1",
+      status: "completed",
+      persistenceWarning: "History is full.",
+    });
+    expect(() =>
+      parseDuplicateFinishedEvent({
+        scanId: "scan-1",
+        status: "completed",
+        persistenceWarning: false,
+      }),
+    ).toThrow(/persistenceWarning/);
   });
 
   it("rejects inconsistent duplicate counts and invalid issue kinds", () => {

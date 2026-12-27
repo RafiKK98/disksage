@@ -1,6 +1,8 @@
 use super::StorageAnalysis;
 use serde::{Deserialize, Serialize};
 
+pub const SCAN_REPORT_ISSUE_LIMIT: usize = 50;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScanStatus {
@@ -101,6 +103,8 @@ pub struct ScanProgressEvent {
 pub struct ScanFinishedEvent {
     pub scan_id: String,
     pub status: ScanStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub persistence_warning: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

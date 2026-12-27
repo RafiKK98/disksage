@@ -32,7 +32,7 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   clearScanHistory,
   fetchScanHistory,
@@ -107,6 +107,7 @@ export function HistoryPage() {
 
   const [clearDialogOpen, setClearDialogOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const detailRequestRef = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -132,19 +133,40 @@ export function HistoryPage() {
   }, [query, requestId]);
 
   async function loadDetail(scanId: string) {
+    const requestId = detailRequestRef.current + 1;
+    detailRequestRef.current = requestId;
     setSelectedScanId(scanId);
+    setDetail(null);
     setDetailLoading(true);
     setDetailError(null);
     try {
       const scanDetail = await fetchScanHistoryDetail(scanId);
+      if (detailRequestRef.current !== requestId) {
+        return;
+      }
+      if (scanDetail.scanId !== scanId) {
+        throw new Error("The scan history detail did not match the selected scan.");
+      }
       setDetail(scanDetail);
     } catch (err: unknown) {
-      setDetailError(
-        err instanceof Error ? err.message : "Scan history detail could not be loaded.",
-      );
+      if (detailRequestRef.current === requestId) {
+        setDetailError(
+          err instanceof Error ? err.message : "Scan history detail could not be loaded.",
+        );
+      }
     } finally {
-      setDetailLoading(false);
+      if (detailRequestRef.current === requestId) {
+        setDetailLoading(false);
+      }
     }
+  }
+
+  function closeDetail() {
+    detailRequestRef.current += 1;
+    setSelectedScanId(null);
+    setDetail(null);
+    setDetailLoading(false);
+    setDetailError(null);
   }
 
   function handleSearchSubmit(e: React.FormEvent) {
@@ -157,8 +179,8 @@ export function HistoryPage() {
     try {
       await clearScanHistory();
       setClearDialogOpen(false);
-      setSelectedScanId(null);
-      setDetail(null);
+      closeDetail();
+      setQuery((current) => ({ ...current, page: 1 }));
       setLoading(true);
       setRequestId((r) => r + 1);
     } catch (err: unknown) {
@@ -176,14 +198,7 @@ export function HistoryPage() {
           spacing={2}
           sx={{ alignItems: "center", justifyContent: "space-between" }}
         >
-          <Button
-            variant="outlined"
-            startIcon={<ArrowBackRoundedIcon />}
-            onClick={() => {
-              setSelectedScanId(null);
-              setDetail(null);
-            }}
-          >
+          <Button variant="outlined" startIcon={<ArrowBackRoundedIcon />} onClick={closeDetail}>
             Back to history
           </Button>
           {detail && (
@@ -219,7 +234,9 @@ export function HistoryPage() {
           <Stack spacing={3}>
             <Paper variant="outlined" sx={{ p: { xs: 2, md: 3 } }}>
               <Stack spacing={1.5}>
-                <Typography variant="h6">{detail.summary.root}</Typography>
+                <Typography variant="h6" component="h2">
+                  {detail.summary.root}
+                </Typography>
                 <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
                   <Chip
                     size="small"
@@ -255,7 +272,9 @@ export function HistoryPage() {
             {detail.duplicateReport && (
               <Paper variant="outlined" sx={{ p: { xs: 2, md: 3 } }}>
                 <Stack spacing={1.5}>
-                  <Typography variant="h6">Duplicate Detection</Typography>
+                  <Typography variant="h6" component="h3">
+                    Duplicate Detection
+                  </Typography>
                   <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
                     <Chip
                       size="small"
@@ -280,8 +299,12 @@ export function HistoryPage() {
             {detail.cleanupReports.length > 0 && (
               <Paper variant="outlined" sx={{ p: { xs: 2, md: 3 } }}>
                 <Stack spacing={1.5}>
-                  <Typography variant="h6">
-                    Cleanup History ({detail.cleanupReports.length})
+                  <Typography variant="h6" component="h3">
+                    Cleanup History ({detail.cleanupReports.length}
+                    {detail.totalCleanupCount > detail.cleanupReports.length
+                      ? ` of ${detail.totalCleanupCount}`
+                      : ""}
+                    )
                   </Typography>
                   {detail.cleanupReports.map((cleanup) => (
                     <Box
@@ -335,6 +358,7 @@ export function HistoryPage() {
               onChange={(e) => setSearchInput(e.target.value)}
               fullWidth
               slotProps={{
+                htmlInput: { maxLength: 256, "aria-label": "Filter scan history" },
                 input: {
                   startAdornment: (
                     <InputAdornment position="start">
@@ -481,8 +505,23 @@ export function HistoryPage() {
                   <TableRow
                     key={scan.scanId}
                     hover
+                    tabIndex={0}
                     onClick={() => void loadDetail(scan.scanId)}
-                    sx={{ cursor: "pointer" }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        void loadDetail(scan.scanId);
+                      }
+                    }}
+                    aria-label={`View scan of ${scan.summary.root}`}
+                    sx={{
+                      cursor: "pointer",
+                      "&:focus-visible": {
+                        outline: 2,
+                        outlineColor: "primary.main",
+                        outlineOffset: -2,
+                      },
+                    }}
                   >
                     <TableCell>
                       <Typography variant="body2" sx={{ fontWeight: 600, wordBreak: "break-word" }}>

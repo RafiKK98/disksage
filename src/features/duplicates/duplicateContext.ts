@@ -10,7 +10,7 @@ export type DuplicateRunState =
       cancelling: boolean;
       cancelError: string | null;
     }
-  | { status: "finished"; report: DuplicateReport }
+  | { status: "finished"; report: DuplicateReport; persistenceWarning?: string | null }
   | { status: "error"; scanId: string | null; error: string };
 
 export interface DuplicatesController {

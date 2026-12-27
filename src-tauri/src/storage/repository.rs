@@ -1,12 +1,19 @@
 use super::errors::{StorageError, StorageResult};
 use crate::models::{
-    ClearHistoryResponse, CleanupReport, DuplicateReport, HistoryListQuery, HistoryScanItem,
-    HistorySort, ScanHistoryDetail, ScanHistoryPage, ScanIssue, ScanResult, ScanStatus,
+    CleanupReport, ClearHistoryResponse, DuplicateReport, HISTORY_CLEANUP_REPORT_LIMIT,
+    HISTORY_SEARCH_MAX_CHARS, HistoryListQuery, HistoryScanItem, HistorySort,
+    SCAN_REPORT_ISSUE_LIMIT, ScanHistoryDetail, ScanHistoryPage, ScanIssue, ScanResult, ScanStatus,
     ScanSummary, StorageAnalysis,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+fn db_generation(generation: u64) -> StorageResult<i64> {
+    i64::try_from(generation).map_err(|_| {
+        StorageError::Database("State generation exceeded the supported range.".into())
+    })
+}
 
 fn now_ms() -> i64 {
     SystemTime::now()
@@ -27,6 +34,13 @@ impl HistoryStore {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn execute_batch_for_test(&self, sql: &str) -> StorageResult<()> {
+        let conn = self.conn.lock().unwrap_or_else(|error| error.into_inner());
+        conn.execute_batch(sql)?;
+        Ok(())
+    }
+
     pub fn persist_scan(
         &self,
         result: &ScanResult,
@@ -35,13 +49,15 @@ impl HistoryStore {
     ) -> StorageResult<bool> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let now = now_ms();
-        let issues_json = serde_json::to_string(&result.issues)?;
+        let stored_issues: Vec<_> = result.issues.iter().take(SCAN_REPORT_ISSUE_LIMIT).collect();
+        let issues_json = serde_json::to_string(&stored_issues)?;
         let analysis_json = serde_json::to_string(analysis)?;
         let status = serde_json::to_string(&result.summary.status)?
             .trim_matches('"')
             .to_string();
 
-        let existing: Option<(u64,)> = conn
+        let generation_i64 = db_generation(generation)?;
+        let existing: Option<(i64,)> = conn
             .query_row(
                 "SELECT state_generation FROM scans WHERE scan_id = ?",
                 params![result.scan_id],
@@ -49,10 +65,10 @@ impl HistoryStore {
             )
             .optional()?;
 
-        if let Some((existing_gen,)) = existing {
-            if generation <= existing_gen {
-                return Ok(false);
-            }
+        if let Some((existing_generation,)) = existing
+            && generation_i64 <= existing_generation
+        {
+            return Ok(false);
         }
 
         conn.execute(
@@ -98,7 +114,7 @@ impl HistoryStore {
                 result.failure_message,
                 issues_json,
                 analysis_json,
-                generation as i64,
+                generation_i64,
                 now,
                 now,
             ],
@@ -111,67 +127,6 @@ impl HistoryStore {
         &self,
         scan_id: &str,
         report: &DuplicateReport,
-        generation: u64,
-    ) -> StorageResult<bool> {
-        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let now = now_ms();
-        let report_json = serde_json::to_string(report)?;
-        let status = serde_json::to_string(&report.status)?
-            .trim_matches('"')
-            .to_string();
-
-        let scan_exists: bool = conn.query_row(
-            "SELECT COUNT(*) FROM scans WHERE scan_id = ?",
-            params![scan_id],
-            |row| Ok(row.get::<_, i64>(0)? > 0),
-        )?;
-
-        if !scan_exists {
-            return Ok(false);
-        }
-
-        let existing: Option<(u64,)> = conn
-            .query_row(
-                "SELECT generation FROM duplicate_reports WHERE scan_id = ?",
-                params![scan_id],
-                |row| Ok((row.get(0)?,)),
-            )
-            .optional()?;
-
-        if let Some((existing_gen,)) = existing {
-            if generation <= existing_gen {
-                return Ok(false);
-            }
-        }
-
-        conn.execute(
-            r#"
-            INSERT INTO duplicate_reports (scan_id, status, report_json, generation, updated_at_ms)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(scan_id) DO UPDATE SET
-                status = excluded.status,
-                report_json = excluded.report_json,
-                generation = excluded.generation,
-                updated_at_ms = excluded.updated_at_ms
-            WHERE excluded.generation >= duplicate_reports.generation
-            "#,
-            params![scan_id, status, report_json, generation as i64, now],
-        )?;
-
-        conn.execute(
-            "UPDATE scans SET state_generation = MAX(state_generation, ?), updated_at_ms = ? WHERE scan_id = ?",
-            params![generation as i64, now, scan_id],
-        )?;
-
-        Ok(true)
-    }
-
-    pub fn persist_cleanup_report(
-        &self,
-        scan_id: &str,
-        report: &CleanupReport,
-        scan_update: Option<(&ScanResult, &StorageAnalysis)>,
-        duplicate_update: Option<&DuplicateReport>,
         generation: u64,
     ) -> StorageResult<bool> {
         let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
@@ -193,67 +148,142 @@ impl HistoryStore {
             return Ok(false);
         }
 
-        if let Some((res, analysis)) = scan_update {
-            let issues_json = serde_json::to_string(&res.issues)?;
-            let analysis_json = serde_json::to_string(analysis)?;
-            let scan_status = serde_json::to_string(&res.summary.status)?
-                .trim_matches('"')
-                .to_string();
+        let generation_i64 = db_generation(generation)?;
+        let existing: Option<(i64,)> = tx
+            .query_row(
+                "SELECT generation FROM duplicate_reports WHERE scan_id = ?",
+                params![scan_id],
+                |row| Ok((row.get(0)?,)),
+            )
+            .optional()?;
 
-            tx.execute(
-                r#"
-                UPDATE scans SET
-                    root = ?,
-                    status = ?,
-                    file_count = ?,
-                    directory_count = ?,
-                    total_bytes = ?,
-                    issue_count = ?,
-                    error_count = ?,
-                    warning_count = ?,
-                    failure_message = ?,
-                    issues_json = ?,
-                    analysis_json = ?,
-                    state_generation = MAX(state_generation, ?),
-                    updated_at_ms = ?
-                WHERE scan_id = ?
-                "#,
-                params![
-                    res.summary.root,
-                    scan_status,
-                    res.summary.file_count as i64,
-                    res.summary.directory_count as i64,
-                    res.summary.total_bytes as i64,
-                    res.summary.issue_count as i64,
-                    res.summary.error_count as i64,
-                    res.summary.warning_count as i64,
-                    res.failure_message,
-                    issues_json,
-                    analysis_json,
-                    generation as i64,
-                    now,
-                    scan_id,
-                ],
-            )?;
+        if let Some((existing_generation,)) = existing
+            && generation_i64 <= existing_generation
+        {
+            tx.rollback()?;
+            return Ok(false);
         }
 
-        if let Some(dup) = duplicate_update {
-            let dup_status = serde_json::to_string(&dup.status)?
-                .trim_matches('"')
-                .to_string();
-            let dup_json = serde_json::to_string(dup)?;
-            tx.execute(
-                r#"
-                INSERT INTO duplicate_reports (scan_id, status, report_json, generation, updated_at_ms)
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(scan_id) DO UPDATE SET
-                    status = excluded.status,
-                    report_json = excluded.report_json,
-                    generation = MAX(duplicate_reports.generation, excluded.generation),
-                    updated_at_ms = excluded.updated_at_ms
-                "#,
-                params![scan_id, dup_status, dup_json, generation as i64, now],
-            )?;
+        tx.execute(
+            r#"
+            INSERT INTO duplicate_reports (scan_id, status, report_json, generation, updated_at_ms)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(scan_id) DO UPDATE SET
+                status = excluded.status,
+                report_json = excluded.report_json,
+                generation = excluded.generation,
+                updated_at_ms = excluded.updated_at_ms
+            WHERE excluded.generation > duplicate_reports.generation
+            "#,
+            params![scan_id, status, report_json, generation_i64, now],
+        )?;
+
+        tx.execute(
+            "UPDATE scans SET state_generation = MAX(state_generation, ?), updated_at_ms = ? WHERE scan_id = ?",
+            params![generation_i64, now, scan_id],
+        )?;
+        tx.commit()?;
+
+        Ok(true)
+    }
+
+    pub fn persist_cleanup_report(
+        &self,
+        scan_id: &str,
+        report: &CleanupReport,
+        scan_update: Option<(&ScanResult, &StorageAnalysis)>,
+        duplicate_update: Option<&DuplicateReport>,
+        generation: u64,
+    ) -> StorageResult<bool> {
+        let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = conn.transaction()?;
+        let now = now_ms();
+        let report_json = serde_json::to_string(report)?;
+        let status = serde_json::to_string(&report.status)?
+            .trim_matches('"')
+            .to_string();
+
+        let existing_generation: Option<i64> = tx
+            .query_row(
+                "SELECT state_generation FROM scans WHERE scan_id = ?",
+                params![scan_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+
+        let Some(existing_generation) = existing_generation else {
+            tx.rollback()?;
+            return Ok(false);
+        };
+        let generation_i64 = db_generation(generation)?;
+        let state_update_is_current = generation_i64 > existing_generation;
+
+        if state_update_is_current {
+            if let Some((res, analysis)) = scan_update {
+                let issues: Vec<_> = res.issues.iter().take(SCAN_REPORT_ISSUE_LIMIT).collect();
+                let issues_json = serde_json::to_string(&issues)?;
+                let analysis_json = serde_json::to_string(analysis)?;
+                let scan_status = serde_json::to_string(&res.summary.status)?
+                    .trim_matches('"')
+                    .to_string();
+
+                tx.execute(
+                    r#"
+                    UPDATE scans SET
+                        root = ?,
+                        status = ?,
+                        file_count = ?,
+                        directory_count = ?,
+                        total_bytes = ?,
+                        issue_count = ?,
+                        error_count = ?,
+                        warning_count = ?,
+                        failure_message = ?,
+                        issues_json = ?,
+                        analysis_json = ?,
+                        state_generation = ?,
+                        updated_at_ms = ?
+                    WHERE scan_id = ? AND state_generation < ?
+                    "#,
+                    params![
+                        res.summary.root,
+                        scan_status,
+                        res.summary.file_count as i64,
+                        res.summary.directory_count as i64,
+                        res.summary.total_bytes as i64,
+                        res.summary.issue_count as i64,
+                        res.summary.error_count as i64,
+                        res.summary.warning_count as i64,
+                        res.failure_message,
+                        issues_json,
+                        analysis_json,
+                        generation_i64,
+                        now,
+                        scan_id,
+                        generation_i64,
+                    ],
+                )?;
+            }
+
+            if let Some(dup) = duplicate_update {
+                let dup_status = serde_json::to_string(&dup.status)?
+                    .trim_matches('"')
+                    .to_string();
+                let dup_json = serde_json::to_string(dup)?;
+                tx.execute(
+                    r#"
+                    INSERT INTO duplicate_reports (scan_id, status, report_json, generation, updated_at_ms)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(scan_id) DO UPDATE SET
+                        status = excluded.status,
+                        report_json = excluded.report_json,
+                        generation = excluded.generation,
+                        updated_at_ms = excluded.updated_at_ms
+                    WHERE excluded.generation > duplicate_reports.generation
+                    "#,
+                    params![scan_id, dup_status, dup_json, generation_i64, now],
+                )?;
+            }
         }
 
         tx.execute(
@@ -269,7 +299,7 @@ impl HistoryStore {
                 report.started_at_ms,
                 report.finished_at_ms,
                 report_json,
-                generation as i64,
+                generation_i64,
                 now,
             ],
         )?;
@@ -286,15 +316,32 @@ impl HistoryStore {
         }
 
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let offset = (query.page - 1) * query.page_size;
+        let offset = query
+            .page
+            .checked_sub(1)
+            .and_then(|page_index| page_index.checked_mul(query.page_size))
+            .ok_or_else(|| {
+                StorageError::InvalidQuery("The requested history page is out of range.".into())
+            })?;
 
         let mut conditions = Vec::new();
         let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
 
         if let Some(ref search) = query.search {
             let trimmed = search.trim();
+            if trimmed.chars().count() > HISTORY_SEARCH_MAX_CHARS {
+                return Err(StorageError::InvalidQuery(format!(
+                    "Search text must be at most {HISTORY_SEARCH_MAX_CHARS} characters."
+                )));
+            }
             if !trimmed.is_empty() {
-                let pattern = format!("%{}%", trimmed.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
+                let pattern = format!(
+                    "%{}%",
+                    trimmed
+                        .replace('\\', "\\\\")
+                        .replace('%', "\\%")
+                        .replace('_', "\\_")
+                );
                 conditions.push("(root LIKE ? ESCAPE '\\' OR scan_id LIKE ? ESCAPE '\\')");
                 params_vec.push(Box::new(pattern.clone()));
                 params_vec.push(Box::new(pattern));
@@ -302,7 +349,9 @@ impl HistoryStore {
         }
 
         if let Some(status) = query.status {
-            let status_str = serde_json::to_string(&status)?.trim_matches('"').to_string();
+            let status_str = serde_json::to_string(&status)?
+                .trim_matches('"')
+                .to_string();
             conditions.push("status = ?");
             params_vec.push(Box::new(status_str));
         }
@@ -323,7 +372,9 @@ impl HistoryStore {
         let order_clause = match query.sort {
             HistorySort::StartedDesc => "s.started_at_ms DESC, s.scan_id DESC",
             HistorySort::StartedAsc => "s.started_at_ms ASC, s.scan_id ASC",
-            HistorySort::TotalBytesDesc => "s.total_bytes DESC, s.started_at_ms DESC, s.scan_id DESC",
+            HistorySort::TotalBytesDesc => {
+                "s.total_bytes DESC, s.started_at_ms DESC, s.scan_id DESC"
+            }
             HistorySort::FileCountDesc => "s.file_count DESC, s.started_at_ms DESC, s.scan_id DESC",
         };
 
@@ -353,15 +404,26 @@ impl HistoryStore {
                 rusqlite::params_from_iter(params_vec.iter().map(|p| p.as_ref())),
                 |row| {
                     let status_str: String = row.get(2)?;
-                    let scan_status: ScanStatus = serde_json::from_str(&format!(r#""{}""#, status_str))
-                        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(e)))?;
+                    let scan_status: ScanStatus =
+                        serde_json::from_str(&format!(r#""{}""#, status_str)).map_err(|e| {
+                            rusqlite::Error::FromSqlConversionFailure(
+                                2,
+                                rusqlite::types::Type::Text,
+                                Box::new(e),
+                            )
+                        })?;
 
                     let dup_status_str: Option<String> = row.get(14)?;
                     let duplicate_status = match dup_status_str {
-                        Some(s) => Some(
-                            serde_json::from_str(&format!(r#""{}""#, s))
-                                .map_err(|e| rusqlite::Error::FromSqlConversionFailure(14, rusqlite::types::Type::Text, Box::new(e)))?,
-                        ),
+                        Some(s) => {
+                            Some(serde_json::from_str(&format!(r#""{}""#, s)).map_err(|e| {
+                                rusqlite::Error::FromSqlConversionFailure(
+                                    14,
+                                    rusqlite::types::Type::Text,
+                                    Box::new(e),
+                                )
+                            })?)
+                        }
                         None => None,
                     };
 
@@ -413,16 +475,35 @@ impl HistoryStore {
                 params![scan_id],
                 |row| {
                     let status_str: String = row.get(2)?;
-                    let scan_status: ScanStatus = serde_json::from_str(&format!(r#""{}""#, status_str))
-                        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(e)))?;
+                    let scan_status: ScanStatus =
+                        serde_json::from_str(&format!(r#""{}""#, status_str)).map_err(|e| {
+                            rusqlite::Error::FromSqlConversionFailure(
+                                2,
+                                rusqlite::types::Type::Text,
+                                Box::new(e),
+                            )
+                        })?;
 
                     let issues_json: String = row.get(13)?;
-                    let issues: Vec<ScanIssue> = serde_json::from_str(&issues_json)
-                        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(13, rusqlite::types::Type::Text, Box::new(e)))?;
+                    let mut issues: Vec<ScanIssue> =
+                        serde_json::from_str(&issues_json).map_err(|e| {
+                            rusqlite::Error::FromSqlConversionFailure(
+                                13,
+                                rusqlite::types::Type::Text,
+                                Box::new(e),
+                            )
+                        })?;
+                    issues.truncate(SCAN_REPORT_ISSUE_LIMIT);
 
                     let analysis_json: String = row.get(14)?;
-                    let analysis: StorageAnalysis = serde_json::from_str(&analysis_json)
-                        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(14, rusqlite::types::Type::Text, Box::new(e)))?;
+                    let analysis: StorageAnalysis =
+                        serde_json::from_str(&analysis_json).map_err(|e| {
+                            rusqlite::Error::FromSqlConversionFailure(
+                                14,
+                                rusqlite::types::Type::Text,
+                                Box::new(e),
+                            )
+                        })?;
 
                     Ok((
                         row.get::<_, String>(0)?,
@@ -450,7 +531,17 @@ impl HistoryStore {
             )
             .optional()?;
 
-        let Some((id, summary, analysis, issues, total_issue_count, failure_message, persisted_at_ms, updated_at_ms)) = scan_row else {
+        let Some((
+            id,
+            summary,
+            analysis,
+            issues,
+            total_issue_count,
+            failure_message,
+            persisted_at_ms,
+            updated_at_ms,
+        )) = scan_row
+        else {
             return Ok(None);
         };
 
@@ -460,21 +551,37 @@ impl HistoryStore {
                 params![scan_id],
                 |row| {
                     let json_str: String = row.get(0)?;
-                    let report: DuplicateReport = serde_json::from_str(&json_str)
-                        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?;
+                    let report: DuplicateReport = serde_json::from_str(&json_str).map_err(|e| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            0,
+                            rusqlite::types::Type::Text,
+                            Box::new(e),
+                        )
+                    })?;
                     Ok(report)
                 },
             )
             .optional()?;
 
+        let total_cleanup_count: u64 = conn.query_row(
+            "SELECT COUNT(*) FROM cleanups WHERE scan_id = ?",
+            params![scan_id],
+            |row| row.get::<_, i64>(0).map(|count| count as u64),
+        )?;
+        let cleanup_limit = i64::try_from(HISTORY_CLEANUP_REPORT_LIMIT).unwrap_or(i64::MAX);
         let mut stmt = conn.prepare(
-            "SELECT report_json FROM cleanups WHERE scan_id = ? ORDER BY finished_at_ms DESC, cleanup_id DESC",
+            "SELECT report_json FROM cleanups WHERE scan_id = ? ORDER BY finished_at_ms DESC, cleanup_id DESC LIMIT ?",
         )?;
         let cleanup_reports = stmt
-            .query_map(params![scan_id], |row| {
+            .query_map(params![scan_id, cleanup_limit], |row| {
                 let json_str: String = row.get(0)?;
-                let report: CleanupReport = serde_json::from_str(&json_str)
-                    .map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))?;
+                let report: CleanupReport = serde_json::from_str(&json_str).map_err(|e| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        0,
+                        rusqlite::types::Type::Text,
+                        Box::new(e),
+                    )
+                })?;
                 Ok(report)
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -488,6 +595,7 @@ impl HistoryStore {
             failure_message,
             duplicate_report,
             cleanup_reports,
+            total_cleanup_count,
             persisted_at_ms,
             updated_at_ms,
         }))
@@ -508,8 +616,11 @@ impl HistoryStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::{
+        CleanupOutcome, CleanupStatus, DuplicateGroup, DuplicateStatus, HistorySort, ScanIssueKind,
+        ScanStatus, ScanSummary, StorageAnalysis,
+    };
     use crate::storage::database::open_in_memory;
-    use crate::models::{ScanSummary, StorageAnalysis, ScanStatus, HistorySort};
 
     fn sample_scan_result(scan_id: &str, root: &str, total_bytes: u64) -> ScanResult {
         ScanResult {
@@ -530,6 +641,70 @@ mod tests {
             entries: Vec::new(),
             issues: Vec::new(),
             failure_message: None,
+        }
+    }
+
+    fn sample_analysis(total_bytes: u64) -> StorageAnalysis {
+        StorageAnalysis {
+            total_bytes,
+            file_count: 10,
+            directory_count: 2,
+            ..StorageAnalysis::default()
+        }
+    }
+
+    fn sample_duplicate(scan_id: &str, reclaimable: u64) -> DuplicateReport {
+        DuplicateReport {
+            scan_id: scan_id.into(),
+            scan_status: ScanStatus::Completed,
+            status: DuplicateStatus::Completed,
+            groups: Vec::<DuplicateGroup>::new(),
+            total_group_count: 0,
+            total_reclaimable_bytes: reclaimable,
+            groups_truncated: false,
+            candidate_file_count: 0,
+            hashed_file_count: 0,
+            hashed_bytes: 0,
+            issues: Vec::new(),
+            total_issue_count: 0,
+            failure_message: None,
+        }
+    }
+
+    fn sample_cleanup(scan_id: &str, index: u64) -> CleanupReport {
+        CleanupReport {
+            cleanup_id: format!("cleanup-{index}"),
+            scan_id: scan_id.into(),
+            status: CleanupStatus::Completed,
+            started_at_ms: 2_000 + index as i64,
+            finished_at_ms: 2_100 + index as i64,
+            duration_ms: 100,
+            total_targets: 1,
+            trashed_count: 1,
+            failed_count: 0,
+            cancelled_count: 0,
+            selected_bytes: 4,
+            reclaimable_bytes: 4,
+            outcomes: vec![CleanupOutcome {
+                group_hash: "group-1".into(),
+                relative_path: format!("copy-{index}.txt"),
+                name: format!("copy-{index}.txt"),
+                size_bytes: 4,
+                status: crate::models::CleanupOutcomeStatus::Trashed,
+                reason: None,
+                message: None,
+                space_reclaimable_bytes: 4,
+            }],
+        }
+    }
+
+    fn list_query(page: u32, page_size: u32, search: Option<&str>) -> HistoryListQuery {
+        HistoryListQuery {
+            page,
+            page_size,
+            search: search.map(str::to_owned),
+            status: None,
+            sort: HistorySort::StartedDesc,
         }
     }
 
@@ -582,5 +757,160 @@ mod tests {
             .unwrap();
         assert_eq!(page_empty.total_items, 0);
     }
-}
 
+    #[test]
+    fn caps_persisted_issue_previews_and_reports_total_count() {
+        let store = HistoryStore::new(open_in_memory().unwrap());
+        let mut result = sample_scan_result("scan-1", "C:\\test", 1024);
+        result.issues = (0..SCAN_REPORT_ISSUE_LIMIT + 10)
+            .map(|index| ScanIssue {
+                kind: ScanIssueKind::PermissionDenied,
+                path: format!("private/{index}"),
+                message: "Permission denied.".into(),
+            })
+            .collect();
+        result.summary.issue_count = result.issues.len() as u64;
+        result.summary.error_count = result.issues.len() as u64;
+
+        assert!(
+            store
+                .persist_scan(&result, &sample_analysis(1024), 1)
+                .unwrap()
+        );
+
+        let stored_json: String = store
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT issues_json FROM scans WHERE scan_id = 'scan-1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let stored_issues: Vec<ScanIssue> = serde_json::from_str(&stored_json).unwrap();
+        assert_eq!(stored_issues.len(), SCAN_REPORT_ISSUE_LIMIT);
+
+        let detail = store.get_scan_detail("scan-1").unwrap().unwrap();
+        assert_eq!(detail.issues.len(), SCAN_REPORT_ISSUE_LIMIT);
+        assert_eq!(detail.total_issue_count, result.summary.issue_count);
+    }
+
+    #[test]
+    fn caps_cleanup_history_previews_and_reports_total_count() {
+        let store = HistoryStore::new(open_in_memory().unwrap());
+        let scan = sample_scan_result("scan-1", "C:\\test", 1024);
+        assert!(
+            store
+                .persist_scan(&scan, &sample_analysis(1024), 1)
+                .unwrap()
+        );
+        let total = HISTORY_CLEANUP_REPORT_LIMIT as u64 + 5;
+        for index in 0..total {
+            assert!(
+                store
+                    .persist_cleanup_report(
+                        "scan-1",
+                        &sample_cleanup("scan-1", index),
+                        None,
+                        None,
+                        index + 2,
+                    )
+                    .unwrap()
+            );
+        }
+
+        let detail = store.get_scan_detail("scan-1").unwrap().unwrap();
+        assert_eq!(detail.cleanup_reports.len(), HISTORY_CLEANUP_REPORT_LIMIT);
+        assert_eq!(detail.total_cleanup_count, total);
+        assert_eq!(
+            detail.cleanup_reports[0].cleanup_id,
+            format!("cleanup-{}", total - 1)
+        );
+    }
+
+    #[test]
+    fn rejects_overflowing_pages_and_oversized_searches() {
+        let store = HistoryStore::new(open_in_memory().unwrap());
+
+        let page_error = store
+            .list_history(&list_query(u32::MAX, 100, None))
+            .unwrap_err();
+        assert!(matches!(page_error, StorageError::InvalidQuery(_)));
+
+        let oversized = "x".repeat(HISTORY_SEARCH_MAX_CHARS + 1);
+        let search_error = store
+            .list_history(&list_query(1, 10, Some(&oversized)))
+            .unwrap_err();
+        assert!(matches!(search_error, StorageError::InvalidQuery(_)));
+    }
+
+    #[test]
+    fn stale_scan_and_cleanup_updates_do_not_overwrite_newer_state() {
+        let store = HistoryStore::new(open_in_memory().unwrap());
+        let newer = sample_scan_result("scan-1", "C:\\test", 2048);
+        assert!(
+            store
+                .persist_scan(&newer, &sample_analysis(2048), 2)
+                .unwrap()
+        );
+
+        let stale = sample_scan_result("scan-1", "C:\\test", 99);
+        assert!(!store.persist_scan(&stale, &sample_analysis(99), 1).unwrap());
+        assert!(
+            store
+                .persist_duplicate_report("scan-1", &sample_duplicate("scan-1", 0), 3)
+                .unwrap()
+        );
+
+        let stale_cleanup_update = sample_scan_result("scan-1", "C:\\test", 111);
+        let stale_duplicate = sample_duplicate("scan-1", 999);
+        assert!(
+            store
+                .persist_cleanup_report(
+                    "scan-1",
+                    &sample_cleanup("scan-1", 1),
+                    Some((&stale_cleanup_update, &sample_analysis(111))),
+                    Some(&stale_duplicate),
+                    2,
+                )
+                .unwrap()
+        );
+
+        let detail = store.get_scan_detail("scan-1").unwrap().unwrap();
+        assert_eq!(detail.summary.total_bytes, 2048);
+        assert_eq!(detail.analysis.total_bytes, 2048);
+        assert_eq!(
+            detail
+                .duplicate_report
+                .as_ref()
+                .map(|report| report.total_reclaimable_bytes),
+            Some(0)
+        );
+        assert_eq!(detail.cleanup_reports.len(), 1);
+
+        let fresh_cleanup_update = sample_scan_result("scan-1", "C:\\test", 512);
+        let fresh_duplicate = sample_duplicate("scan-1", 128);
+        assert!(
+            store
+                .persist_cleanup_report(
+                    "scan-1",
+                    &sample_cleanup("scan-1", 2),
+                    Some((&fresh_cleanup_update, &sample_analysis(512))),
+                    Some(&fresh_duplicate),
+                    4,
+                )
+                .unwrap()
+        );
+        let detail = store.get_scan_detail("scan-1").unwrap().unwrap();
+        assert_eq!(detail.summary.total_bytes, 512);
+        assert_eq!(detail.analysis.total_bytes, 512);
+        assert_eq!(
+            detail
+                .duplicate_report
+                .as_ref()
+                .map(|report| report.total_reclaimable_bytes),
+            Some(128)
+        );
+    }
+}

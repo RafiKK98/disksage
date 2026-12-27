@@ -128,7 +128,13 @@ export function CleanupProvider({ children }: { children: ReactNode }) {
             : "Cleanup finished, but the updated duplicate and storage summaries could not be reloaded. Run another scan to refresh them.";
         activeCleanupIdRef.current = null;
         finishingRef.current = false;
-        setState({ status: "finished", scanId, report, refreshWarning });
+        setState({
+          status: "finished",
+          scanId,
+          report,
+          refreshWarning,
+          persistenceWarning: event.persistenceWarning ?? null,
+        });
       } catch (error) {
         if (!mountedRef.current || activeCleanupIdRef.current !== cleanupId) {
           finishingRef.current = false;

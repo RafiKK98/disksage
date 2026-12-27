@@ -101,6 +101,8 @@ pub struct DuplicateProgressEvent {
 pub struct DuplicateFinishedEvent {
     pub scan_id: String,
     pub status: DuplicateStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub persistence_warning: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

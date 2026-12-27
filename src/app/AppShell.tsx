@@ -67,42 +67,44 @@ function Sidebar({ activeSectionId, onNavigate }: SidebarProps) {
 
       <Divider />
 
-      <List component="nav" aria-label="Primary navigation" sx={{ px: 1.5, py: 1.5 }}>
-        {APP_SECTIONS.map((section) => {
-          const Icon = section.icon;
-          const selected = section.id === activeSectionId;
+      <Box component="nav" aria-label="Primary navigation" sx={{ px: 1.5, py: 1.5 }}>
+        <List disablePadding>
+          {APP_SECTIONS.map((section) => {
+            const Icon = section.icon;
+            const selected = section.id === activeSectionId;
 
-          return (
-            <ListItem key={section.id} disablePadding sx={{ mb: 0.5 }}>
-              <ListItemButton
-                selected={selected}
-                onClick={() => onNavigate(section.id)}
-                aria-current={selected ? "page" : undefined}
-                sx={{
-                  gap: 1.5,
-                  px: 1.5,
-                  py: 1,
-                  "& .MuiListItemText-primary": {
-                    fontSize: "0.875rem",
-                    fontWeight: selected ? 600 : 500,
-                  },
-                }}
-              >
-                <ListItemIcon
+            return (
+              <ListItem key={section.id} disablePadding sx={{ mb: 0.5 }}>
+                <ListItemButton
+                  selected={selected}
+                  onClick={() => onNavigate(section.id)}
+                  aria-current={selected ? "page" : undefined}
                   sx={{
-                    minWidth: 0,
-                    color: selected ? "primary.main" : "text.secondary",
+                    gap: 1.5,
+                    px: 1.5,
+                    py: 1,
+                    "& .MuiListItemText-primary": {
+                      fontSize: "0.875rem",
+                      fontWeight: selected ? 600 : 500,
+                    },
                   }}
                 >
-                  <Icon fontSize="small" />
-                </ListItemIcon>
-                <ListItemText primary={section.label} />
-                {selected && <ChevronRightRoundedIcon fontSize="small" color="primary" />}
-              </ListItemButton>
-            </ListItem>
-          );
-        })}
-      </List>
+                  <ListItemIcon
+                    sx={{
+                      minWidth: 0,
+                      color: selected ? "primary.main" : "text.secondary",
+                    }}
+                  >
+                    <Icon fontSize="small" />
+                  </ListItemIcon>
+                  <ListItemText primary={section.label} />
+                  {selected && <ChevronRightRoundedIcon fontSize="small" color="primary" />}
+                </ListItemButton>
+              </ListItem>
+            );
+          })}
+        </List>
+      </Box>
 
       <Box sx={{ mt: "auto", px: 2.5, py: 2, borderTop: 1, borderColor: "divider" }}>
         <Typography variant="caption" color="text.secondary">

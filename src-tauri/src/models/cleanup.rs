@@ -99,6 +99,8 @@ pub struct CleanupFinishedEvent {
     pub cleanup_id: String,
     pub scan_id: String,
     pub status: CleanupStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub persistence_warning: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

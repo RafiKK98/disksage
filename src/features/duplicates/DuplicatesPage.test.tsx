@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { expectNoAccessibilityViolations } from "../../test/accessibility";
 import type { CleanupReport } from "../../api/cleanup";
 import type { DuplicateGroup, DuplicateReport } from "../../api/duplicates";
 import type { ScanReport, ScanStatus } from "../../api/scanner";
@@ -345,6 +346,17 @@ beforeEach(() => {
 });
 
 describe("DuplicatesPage", () => {
+  it("has no detectable accessibility violations with duplicate groups", async () => {
+    mockScanner(readyScannerState());
+    mockDuplicates({ status: "finished", report: populatedReport() });
+    const { container } = render(<DuplicatesPage />);
+
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Duplicate summary" }),
+    ).toBeInTheDocument();
+    await expectNoAccessibilityViolations(container);
+  });
+
   it("shows honest empty guidance before a scan starts", () => {
     mockScanner({ status: "idle" });
     mockDuplicates({ status: "idle" });

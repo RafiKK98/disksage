@@ -14,7 +14,13 @@ export type CleanupRunState =
       finishing: boolean;
       cancelError: string | null;
     }
-  | { status: "finished"; scanId: string; report: CleanupReport; refreshWarning: string | null }
+  | {
+      status: "finished";
+      scanId: string;
+      report: CleanupReport;
+      refreshWarning: string | null;
+      persistenceWarning?: string | null;
+    }
   | { status: "error"; scanId: string; error: string };
 
 export interface CleanupController {

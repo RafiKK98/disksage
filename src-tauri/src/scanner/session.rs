@@ -4,7 +4,7 @@ use crate::models::{
 };
 use crate::operations::{CleanupPlan, build_cleanup_cache_update, build_cleanup_plan};
 use crate::scanner::cancellation::CancellationToken;
-use crate::storage::HistoryStore;
+use crate::storage::{HistoryStore, StorageResult};
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -124,46 +124,68 @@ impl ScanRegistry {
         lock_state(&self.inner.state).active.remove(scan_id);
     }
 
-    pub fn complete_session(&self, scan_id: &str, result: ScanResult, analysis: StorageAnalysis) -> u64 {
-        let generation = self.inner.next_generation.fetch_add(1, Ordering::SeqCst);
-        let mut state = lock_state(&self.inner.state);
-        state.active.remove(scan_id);
+    pub fn complete_session(
+        &self,
+        scan_id: &str,
+        result: ScanResult,
+        analysis: StorageAnalysis,
+    ) -> u64 {
+        self.finish_session(scan_id, result, analysis).0
+    }
 
-        let scan_result_arc = Arc::new(result);
-        let analysis_arc = Arc::new(analysis);
+    pub fn finish_session(
+        &self,
+        scan_id: &str,
+        result: ScanResult,
+        analysis: StorageAnalysis,
+    ) -> (u64, Option<String>) {
+        let (generation, scan_result_arc, analysis_arc) = {
+            let mut state = lock_state(&self.inner.state);
+            let generation = self.inner.next_generation.fetch_add(1, Ordering::SeqCst);
+            state.active.remove(scan_id);
 
-        if let Some(store) = &self.inner.store {
-            let _ = store.persist_scan(&scan_result_arc, &analysis_arc, generation);
-        }
+            let scan_result_arc = Arc::new(result);
+            let analysis_arc = Arc::new(analysis);
 
-        let inserted = state
-            .completed
-            .insert(
-                scan_id.to_string(),
-                Arc::new(CompletedScan {
-                    result: Arc::clone(&scan_result_arc),
-                    analysis: Arc::clone(&analysis_arc),
-                }),
-            )
-            .is_none();
-        if inserted {
-            state.completed_order.push_back(scan_id.to_string());
-        }
-
-        while state.completed_order.len() > MAX_COMPLETED_SESSIONS {
-            if let Some(oldest) = state.completed_order.pop_front() {
-                drop(state.completed.remove(&oldest));
-                if let Some(cancellation) = state.duplicate_active.remove(&oldest) {
-                    cancellation.cancel();
-                }
-                if let Some(cleanup) = state.cleanup_active.get(&oldest) {
-                    cleanup.cancellation.cancel();
-                }
-                drop(state.duplicate_reports.remove(&oldest));
+            let inserted = state
+                .completed
+                .insert(
+                    scan_id.to_string(),
+                    Arc::new(CompletedScan {
+                        result: Arc::clone(&scan_result_arc),
+                        analysis: Arc::clone(&analysis_arc),
+                    }),
+                )
+                .is_none();
+            if inserted {
+                state.completed_order.push_back(scan_id.to_string());
             }
-        }
 
-        generation
+            while state.completed_order.len() > MAX_COMPLETED_SESSIONS {
+                if let Some(oldest) = state.completed_order.pop_front() {
+                    drop(state.completed.remove(&oldest));
+                    if let Some(cancellation) = state.duplicate_active.remove(&oldest) {
+                        cancellation.cancel();
+                    }
+                    if let Some(cleanup) = state.cleanup_active.get(&oldest) {
+                        cleanup.cancellation.cancel();
+                    }
+                    drop(state.duplicate_reports.remove(&oldest));
+                }
+            }
+
+            (generation, scan_result_arc, analysis_arc)
+        };
+
+        let warning = self.inner.store.as_ref().and_then(|store| {
+            persistence_warning(
+                scan_id,
+                "persist_scan",
+                "The scan result",
+                store.persist_scan(&scan_result_arc, &analysis_arc, generation),
+            )
+        });
+        (generation, warning)
     }
 
     pub fn get_report(&self, scan_id: &str, issue_limit: usize) -> Option<ScanReport> {
@@ -235,27 +257,45 @@ impl ScanRegistry {
         cancellation: &Arc<CancellationToken>,
         report: DuplicateReport,
     ) -> bool {
-        let generation = self.inner.next_generation.fetch_add(1, Ordering::SeqCst);
-        let mut state = lock_state(&self.inner.state);
-        let is_current = state
-            .duplicate_active
-            .get(scan_id)
-            .is_some_and(|current| Arc::ptr_eq(current, cancellation));
-        if !is_current {
-            return false;
-        }
+        self.finish_duplicate_detection(scan_id, cancellation, report)
+            .0
+    }
 
-        state.duplicate_active.remove(scan_id);
-        let report_arc = Arc::new(report);
-        state
-            .duplicate_reports
-            .insert(scan_id.to_string(), Arc::clone(&report_arc));
+    pub fn finish_duplicate_detection(
+        &self,
+        scan_id: &str,
+        cancellation: &Arc<CancellationToken>,
+        report: DuplicateReport,
+    ) -> (bool, Option<String>) {
+        let persisted = {
+            let mut state = lock_state(&self.inner.state);
+            let is_current = state
+                .duplicate_active
+                .get(scan_id)
+                .is_some_and(|current| Arc::ptr_eq(current, cancellation));
+            if !is_current {
+                return (false, None);
+            }
 
-        if let Some(store) = &self.inner.store {
-            let _ = store.persist_duplicate_report(scan_id, &report_arc, generation);
-        }
+            let generation = self.inner.next_generation.fetch_add(1, Ordering::SeqCst);
+            state.duplicate_active.remove(scan_id);
+            let report_arc = Arc::new(report);
+            state
+                .duplicate_reports
+                .insert(scan_id.to_string(), Arc::clone(&report_arc));
+            (generation, report_arc)
+        };
 
-        true
+        let (generation, report_arc) = persisted;
+        let warning = self.inner.store.as_ref().and_then(|store| {
+            persistence_warning(
+                scan_id,
+                "persist_duplicate_report",
+                "The duplicate results",
+                store.persist_duplicate_report(scan_id, &report_arc, generation),
+            )
+        });
+        (true, warning)
     }
 
     pub fn get_duplicate_report(&self, scan_id: &str) -> Option<DuplicateReport> {
@@ -379,66 +419,88 @@ impl ScanRegistry {
     }
 
     pub fn complete_cleanup(&self, cleanup_id: &str, report: CleanupReport) -> bool {
-        let generation = self.inner.next_generation.fetch_add(1, Ordering::SeqCst);
-        let mut state = lock_state(&self.inner.state);
-        let Some(scan_id) = state
-            .cleanup_active
-            .iter()
-            .find(|(_, active)| active.cleanup_id == cleanup_id)
-            .map(|(scan_id, _)| scan_id.clone())
-        else {
-            return false;
-        };
-        let Some(active) = state.cleanup_active.remove(&scan_id) else {
-            return false;
-        };
-        for key in active.target_keys {
-            if state
-                .cleanup_target_locks
-                .get(&key)
-                .is_some_and(|locked_by| locked_by == cleanup_id)
-            {
-                state.cleanup_target_locks.remove(&key);
+        self.finish_cleanup(cleanup_id, report).0
+    }
+
+    pub fn finish_cleanup(
+        &self,
+        cleanup_id: &str,
+        report: CleanupReport,
+    ) -> (bool, Option<String>) {
+        let prepared = {
+            let mut state = lock_state(&self.inner.state);
+            let Some(scan_id) = state
+                .cleanup_active
+                .iter()
+                .find(|(_, active)| active.cleanup_id == cleanup_id)
+                .map(|(scan_id, _)| scan_id.clone())
+            else {
+                return (false, None);
+            };
+            let Some(active) = state.cleanup_active.remove(&scan_id) else {
+                return (false, None);
+            };
+            let generation = self.inner.next_generation.fetch_add(1, Ordering::SeqCst);
+            for key in active.target_keys {
+                if state
+                    .cleanup_target_locks
+                    .get(&key)
+                    .is_some_and(|locked_by| locked_by == cleanup_id)
+                {
+                    state.cleanup_target_locks.remove(&key);
+                }
             }
-        }
 
-        let update = build_cleanup_cache_update(&active.scan_result, &active.duplicate_report, &report);
-        state.completed.insert(
-            scan_id.clone(),
-            Arc::new(CompletedScan {
-                result: Arc::new(update.scan_result.clone()),
-                analysis: Arc::new(update.analysis.clone()),
-            }),
-        );
-        state
-            .duplicate_reports
-            .insert(scan_id.clone(), Arc::new(update.duplicate_report.clone()));
+            let update =
+                build_cleanup_cache_update(&active.scan_result, &active.duplicate_report, &report);
+            if state.completed.contains_key(&scan_id) {
+                state.completed.insert(
+                    scan_id.clone(),
+                    Arc::new(CompletedScan {
+                        result: Arc::new(update.scan_result.clone()),
+                        analysis: Arc::new(update.analysis.clone()),
+                    }),
+                );
+                state
+                    .duplicate_reports
+                    .insert(scan_id.clone(), Arc::new(update.duplicate_report.clone()));
+            }
 
-        if let Some(store) = &self.inner.store {
-            let _ = store.persist_cleanup_report(
+            let report_arc = Arc::new(report);
+            let inserted = state
+                .cleanup_results
+                .insert(cleanup_id.to_string(), Arc::clone(&report_arc))
+                .is_none();
+            if inserted {
+                state
+                    .cleanup_results_order
+                    .push_back(cleanup_id.to_string());
+            }
+            while state.cleanup_results_order.len() > MAX_CLEANUP_RESULTS {
+                if let Some(oldest) = state.cleanup_results_order.pop_front() {
+                    state.cleanup_results.remove(&oldest);
+                }
+            }
+
+            (scan_id, generation, update, report_arc)
+        };
+
+        let (scan_id, generation, update, report_arc) = prepared;
+        let warning = self.inner.store.as_ref().and_then(|store| {
+            persistence_warning(
                 &scan_id,
-                &report,
-                Some((&update.scan_result, &update.analysis)),
-                Some(&update.duplicate_report),
-                generation,
-            );
-        }
-
-        let inserted = state
-            .cleanup_results
-            .insert(cleanup_id.to_string(), Arc::new(report))
-            .is_none();
-        if inserted {
-            state
-                .cleanup_results_order
-                .push_back(cleanup_id.to_string());
-        }
-        while state.cleanup_results_order.len() > MAX_CLEANUP_RESULTS {
-            if let Some(oldest) = state.cleanup_results_order.pop_front() {
-                state.cleanup_results.remove(&oldest);
-            }
-        }
-        true
+                "persist_cleanup_report",
+                "The updated scan state after cleanup",
+                store.persist_cleanup_report(
+                    &scan_id,
+                    &report_arc,
+                    Some((&update.scan_result, &update.analysis)),
+                    Some(&update.duplicate_report),
+                    generation,
+                ),
+            )
+        });
+        (true, warning)
     }
 
     pub fn get_cleanup_result(&self, cleanup_id: &str) -> Option<CleanupReport> {
@@ -448,6 +510,36 @@ impl ScanRegistry {
         };
 
         Some((*report).clone())
+    }
+}
+
+fn persistence_warning(
+    scan_id: &str,
+    operation: &'static str,
+    subject: &str,
+    outcome: StorageResult<bool>,
+) -> Option<String> {
+    match outcome {
+        Ok(true) => None,
+        Ok(false) => {
+            tracing::debug!(
+                scan_id,
+                operation,
+                "History persistence skipped a stale state."
+            );
+            None
+        }
+        Err(error) => {
+            tracing::error!(
+                scan_id,
+                operation,
+                error = %error,
+                "History persistence failed."
+            );
+            Some(format!(
+                "{subject} could not be saved to scan history: {error}. The current result is still available in this session."
+            ))
+        }
     }
 }
 

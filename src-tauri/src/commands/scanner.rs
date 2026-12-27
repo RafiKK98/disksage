@@ -1,8 +1,10 @@
 use crate::analyzer::analyze_entries;
+use crate::commands::validate_identifier;
+use crate::commands::validate_root_input;
 use crate::errors::{AppError, AppResult};
 use crate::models::{
-    CancelScanResponse, ScanFinishedEvent, ScanProgress, ScanProgressEvent, ScanReport,
-    ScanStartResponse,
+    CancelScanResponse, SCAN_REPORT_ISSUE_LIMIT, ScanFinishedEvent, ScanProgress,
+    ScanProgressEvent, ScanReport, ScanStartResponse,
 };
 use crate::scanner::display_path;
 use crate::scanner::{ScanOptions, ScanRegistry, failed_result, scan_directory, validate_root};
@@ -15,7 +17,7 @@ use tauri::{AppHandle, Emitter, State};
 
 pub const SCAN_PROGRESS_EVENT: &str = "scan-progress";
 pub const SCAN_FINISHED_EVENT: &str = "scan-finished";
-pub const REPORT_ISSUE_LIMIT: usize = 50;
+pub const REPORT_ISSUE_LIMIT: usize = SCAN_REPORT_ISSUE_LIMIT;
 
 fn now_ms() -> i64 {
     SystemTime::now()
@@ -31,6 +33,7 @@ pub fn start_scan(
     registry: State<'_, ScanRegistry>,
     root: String,
 ) -> AppResult<ScanStartResponse> {
+    validate_root_input(&root)?;
     let canonical_root = validate_root(Path::new(&root))?;
     let display_root = display_path(&canonical_root);
     let (scan_id, cancellation) = registry.create_session();
@@ -51,7 +54,9 @@ pub fn start_scan(
                     scan_id: progress_scan_id.clone(),
                     progress,
                 };
-                let _ = progress_app.emit(SCAN_PROGRESS_EVENT, payload);
+                if let Err(error) = progress_app.emit(SCAN_PROGRESS_EVENT, payload) {
+                    tracing::debug!(error = %error, "Failed to emit scan progress event.");
+                }
             };
 
             let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
@@ -73,25 +78,32 @@ pub fn start_scan(
                     started_at_ms,
                     duration_ms,
                 ),
-                Err(_) => failed_result(
-                    thread_scan_id.clone(),
-                    thread_display_root,
-                    "The scan stopped unexpectedly.".into(),
-                    started_at_ms,
-                    duration_ms,
-                ),
+                Err(_) => {
+                    tracing::error!(scan_id = %thread_scan_id, "Scan worker panicked.");
+                    failed_result(
+                        thread_scan_id.clone(),
+                        thread_display_root,
+                        "The scan stopped unexpectedly.".into(),
+                        started_at_ms,
+                        duration_ms,
+                    )
+                }
             };
             let status = result.summary.status;
             let analysis = analyze_entries(&result.entries);
 
-            registry_handle.complete_session(&thread_scan_id, result, analysis);
-            let _ = finish_app.emit(
+            let (_, persistence_warning) =
+                registry_handle.finish_session(&thread_scan_id, result, analysis);
+            if let Err(error) = finish_app.emit(
                 SCAN_FINISHED_EVENT,
                 ScanFinishedEvent {
                     scan_id: thread_scan_id,
                     status,
+                    persistence_warning,
                 },
-            );
+            ) {
+                tracing::warn!(error = %error, "Failed to emit scan completion event.");
+            }
         });
 
     match spawned {
@@ -110,9 +122,7 @@ pub fn cancel_scan(
     registry: State<'_, ScanRegistry>,
     scan_id: String,
 ) -> AppResult<CancelScanResponse> {
-    if scan_id.trim().is_empty() {
-        return Err(AppError::invalid_request("A scan identifier is required."));
-    }
+    validate_identifier(&scan_id, "scan identifier")?;
 
     let cancellation_requested = registry.cancel(&scan_id);
 
@@ -127,9 +137,7 @@ pub fn get_scan_report(
     registry: State<'_, ScanRegistry>,
     scan_id: String,
 ) -> AppResult<ScanReport> {
-    if scan_id.trim().is_empty() {
-        return Err(AppError::invalid_request("A scan identifier is required."));
-    }
+    validate_identifier(&scan_id, "scan identifier")?;
 
     registry
         .get_report(&scan_id, REPORT_ISSUE_LIMIT)

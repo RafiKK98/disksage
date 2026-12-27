@@ -25,12 +25,21 @@ impl HistoryState {
         })();
 
         match store_result {
-            Ok(store) => Self {
-                inner: Ok(Arc::new(store)),
-            },
-            Err(error) => Self {
-                inner: Err(error.to_string()),
-            },
+            Ok(store) => {
+                tracing::info!("Persistent scan history initialized.");
+                Self {
+                    inner: Ok(Arc::new(store)),
+                }
+            }
+            Err(error) => {
+                tracing::error!(
+                    error = %error,
+                    "Persistent scan history is unavailable; history commands will report the error and scans will continue without persistence."
+                );
+                Self {
+                    inner: Err(error.to_string()),
+                }
+            }
         }
     }
 

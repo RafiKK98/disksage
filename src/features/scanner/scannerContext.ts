@@ -13,8 +13,17 @@ export type ScannerRunState =
       finishing: boolean;
       cancelError: string | null;
     }
-  | { status: ScanResultStatus; result: ScanReport }
-  | { status: "failed"; error: string; result: ScanReport | null };
+  | {
+      status: ScanResultStatus;
+      result: ScanReport;
+      persistenceWarning?: string | null;
+    }
+  | {
+      status: "failed";
+      error: string;
+      result: ScanReport | null;
+      persistenceWarning?: string | null;
+    };
 
 export interface ScannerController {
   selectedPath: string | null;
