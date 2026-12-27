@@ -20,6 +20,11 @@ coverage/
 src-tauri/target/
 src-tauri/gen/
 
+# CI and release artifacts
+artifacts/
+release-artifacts/
+.jenkins-compose-project
+
 # Environment
 .env
 .env.*

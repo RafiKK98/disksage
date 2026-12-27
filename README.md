@@ -37,6 +37,7 @@ capabilities:
 - [Permissions and security boundaries](docs/PERMISSIONS.md): Tauri capability, CSP, filesystem,
   and storage boundaries.
 - [Milestone progress](docs/PROGRESS.md): implementation and verification record.
+- [CI/CD pipeline](docs/CI-CD.md): Docker CI, Jenkins setup, agent separation, and release workflow.
 - [Project plan](DISKSAGE_PROJECT_PLAN.md): full architecture and milestone roadmap.
 - [Screenshots](docs/screenshots/): captures from the installed release build.
 
@@ -111,16 +112,16 @@ counts, cancellation, and prints timings:
 cargo test --manifest-path src-tauri/Cargo.toml --test large_fixture -- --ignored --nocapture
 ```
 
-## Docker Compose
+## Docker Compose & CI/CD
 
-The Compose setup provides a single Linux CI check container with Rust, Bun, and the Tauri
-Linux build dependencies. It is intended for reproducible checks, not for running the
-desktop application.
+The Compose setup provides a reproducible Linux CI check container (`docker/Dockerfile.ci`) pinned to **Rust 1.100.1** and **Bun 1.4.5**, running linting, formatting, type checking, frontend/Rust tests, and production build checks.
 
 ```powershell
 docker compose config
 docker compose run --rm ci
 ```
+
+For Jenkins CI/CD pipeline details, declarative stages, agent requirements, and GitHub Release automation, see [CI/CD Documentation](docs/CI-CD.md).
 
 ## Local data and diagnostics
 

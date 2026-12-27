@@ -2,6 +2,7 @@
   "name": "disksage",
   "private": true,
   "version": "0.1.0",
+  "packageManager": "bun@1.4.5",
   "type": "module",
   "scripts": {
     "dev": "vite",

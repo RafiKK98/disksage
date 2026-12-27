@@ -1,24 +1,51 @@
-FROM rust:1-bookworm
+# syntax=docker/dockerfile:1
 
-ENV DEBIAN_FRONTEND=noninteractive
+ARG RUST_VERSION=1.100.1
+ARG BUN_VERSION=1.4.5
+
+FROM oven/bun:${BUN_VERSION} AS bun-toolchain
+
+FROM rust:${RUST_VERSION}-bookworm AS ci
+
+ARG RUST_VERSION
+ARG BUN_VERSION
+
+LABEL org.opencontainers.image.title="DiskSage CI" \
+  org.opencontainers.image.description="Pinned Linux CI toolchain for DiskSage frontend, Rust, and Docker validation" \
+  org.opencontainers.image.source="https://github.com/RafiKK98/disksage"
+
+ENV DEBIAN_FRONTEND=noninteractive \
+  CARGO_TERM_COLOR=always \
+  RUSTUP_HOME=/usr/local/rustup \
+  CARGO_HOME=/usr/local/cargo \
+  PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-        build-essential \
-        curl \
-        file \
-        libayatana-appindicator3-dev \
-        librsvg2-dev \
-        libssl-dev \
-        libgtk-3-dev \
-        libwebkit2gtk-4.1-dev \
-        libxdo-dev \
-        wget \
-    && rm -rf /var/lib/apt/lists/*
+  && apt-get install --yes --no-install-recommends \
+    build-essential \
+    ca-certificates \
+    curl \
+    file \
+    libayatana-appindicator3-dev \
+    librsvg2-dev \
+    libssl-dev \
+    libgtk-3-dev \
+    libwebkit2gtk-4.1-dev \
+    libxdo-dev \
+    pkg-config \
+    wget \
+  && rm -rf /var/lib/apt/lists/*
 
-RUN rustup component add rustfmt clippy
-
-COPY --from=oven/bun:1 /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=bun-toolchain /usr/local/bin/bun /usr/local/bin/bun
+RUN ln -s /usr/local/bin/bun /usr/local/bin/bunx \
+  && rustup component add rustfmt clippy \
+  && test "$(rustc --version | awk '{print $2}')" = "${RUST_VERSION}" \
+  && test "$(bun --version)" = "${BUN_VERSION}" \
+  && rustc --version \
+  && cargo --version \
+  && rustfmt --version \
+  && cargo clippy --version \
+  && bun --version
 
 WORKDIR /workspace
 

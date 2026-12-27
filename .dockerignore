@@ -6,4 +6,7 @@ dist
 coverage
 src-tauri/target
 src-tauri/gen
+artifacts
+release-artifacts
+.jenkins-compose-project
 **/*.log

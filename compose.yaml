@@ -6,12 +6,27 @@ services:
     working_dir: /workspace
     volumes:
       - .:/workspace
+      - bun-deps:/workspace/node_modules
+      - frontend-dist:/workspace/dist
       - cargo-registry:/usr/local/cargo/registry
       - cargo-target:/workspace/src-tauri/target
     environment:
       CARGO_TERM_COLOR: always
     command: ["bash", "scripts/ci-check.sh"]
 
+  jenkins:
+    profiles: ["jenkins"]
+    image: jenkins/jenkins:2.580.3-jdk21
+    ports:
+      - "${JENKINS_HTTP_PORT:-8080}:8080"
+    volumes:
+      - jenkins-home:/var/jenkins_home
+    environment:
+      JENKINS_OPTS: "--httpPort=8080"
+
 volumes:
+  bun-deps:
+  frontend-dist:
   cargo-registry:
   cargo-target:
+  jenkins-home:

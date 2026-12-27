@@ -1,5 +1,39 @@
 # Progress
 
+## M8 - Docker & Jenkins CI/CD
+
+Status: implemented, verified, uncommitted. Awaiting review.
+
+### Included
+
+- **Reproducible Pinned Docker CI**:
+  - Pinned toolchain version files (`.bun-version` set to `1.4.5`, `.rust-version` set to `1.100.1`).
+  - Rewrote `docker/Dockerfile.ci` with multi-stage builds (`oven/bun:1.4.5` and `rust:1.100.1-bookworm`), non-interactive setup, Tauri Linux build dependencies, toolchain version assertions, and explicit `rustfmt` / `clippy` components.
+  - Enhanced `compose.yaml` with named volumes (`bun-deps`, `frontend-dist`, `cargo-registry`, `cargo-target`) and an optional `jenkins` profile running `jenkins/jenkins:2.580.3-jdk21`.
+  - Updated `scripts/ci-check.sh` to validate expected toolchain versions, frozen lockfiles, Prettier format check, ESLint, TypeScript typecheck, Vitest, production build, Cargo format, Clippy with `-D warnings`, and locked Cargo tests.
+- **Declarative Jenkins Pipeline (`Jenkinsfile`)**:
+  - Top-level Linux agent execution (`linux && x64`), concurrency control, build log retention, and 90-minute timeout.
+  - Comprehensive parameterization: `RUN_WINDOWS_PACKAGE`, `PUBLISH_GITHUB_RELEASE`, `GITHUB_REPOSITORY`, and `GITHUB_CREDENTIALS_ID`.
+  - Stages: Checkout, Validate Toolchains, Install Frontend Dependencies, Frontend Format/Lint/Typecheck, Frontend Tests, Rust Format and Clippy, Rust Tests, Frontend Production Build, Docker CI Validation, Windows Release Package, Archive Release Artifacts, and Publish GitHub Release.
+  - Platform separation: Windows release packaging runs natively inside bounded dynamic agent acquisition (`node('windows')` with a 30-second timeout); if no Windows agent is available, the stage is skipped and marked **Unstable** without breaking Linux CI results.
+- **Native Windows Release Script (`scripts/windows-release.ps1`)**:
+  - PowerShell 5.1 script validating x64 Windows host, Bun 1.4.5, Rust 1.100.1 MSVC toolchain, and package version consistency.
+  - Executes frozen dependency installation and `bun run tauri build`.
+  - Stages release binaries (`disksage.exe` and NSIS setup installer), computes SHA256 lower-case hashes without BOM (`SHA256SUMS.txt`), and generates comprehensive signed metadata JSON (`build-metadata.json`).
+- **Gated GitHub Release Publishing (`scripts/publish-github-release.sh`)**:
+  - Bash automation verifying artifact checksums, checking existing release existence for idempotence, creating GitHub releases for `v*` tags, and uploading release assets securely with `GITHUB_TOKEN` secret binding.
+- **Documentation**:
+  - Added `docs/CI-CD.md` covering architecture, agent separation, toolchains, local validation, and Jenkins configuration.
+  - Updated `README.md` with CI/CD and Docker Compose instructions.
+
+### Commands run and results
+
+- `docker compose config`: valid and clean.
+- `docker compose build ci` and `docker compose run --rm ci`: passed successfully (all toolchain checks, frozen install, Prettier, ESLint, typecheck, Vitest, production build, cargo fmt, clippy, and cargo test).
+- PowerShell Windows release script verification: ran successfully, staging portable executable, NSIS installer, SHA256SUMS.txt, and build-metadata.json.
+
+---
+
 ## M7 - Hardening, performance, and release readiness
 
 Status: implemented, verified, uncommitted. Awaiting review.
