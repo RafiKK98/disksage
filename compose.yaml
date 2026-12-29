@@ -24,6 +24,27 @@ services:
     environment:
       JENKINS_OPTS: "--httpPort=8080"
 
+  linux-agent:
+    profiles: ["jenkins"]
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.jenkins-agent
+    init: true
+    depends_on:
+      jenkins:
+        condition: service_started
+    environment:
+      JENKINS_URL: "http://jenkins:8080"
+      JENKINS_AGENT_NAME: "disksage-linux"
+      JENKINS_SECRET: "${JENKINS_AGENT_SECRET:?Set JENKINS_AGENT_SECRET to the Jenkins agent secret}"
+      JENKINS_AGENT_WORKDIR: "/home/jenkins/agent"
+      JENKINS_WEB_SOCKET: "true"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    group_add:
+      - "${DOCKER_SOCKET_GID:-0}"
+    restart: unless-stopped
+
 volumes:
   bun-deps:
   frontend-dist:

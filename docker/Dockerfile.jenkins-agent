@@ -1,0 +1,79 @@
+# syntax=docker/dockerfile:1
+
+ARG JENKINS_INBOUND_AGENT_TAG=3398.v6017b_7079644-2-jdk21
+ARG DOCKER_CLI_TAG=29.10.2-cli
+ARG RUST_VERSION=1.100.1
+ARG BUN_VERSION=1.4.5
+
+FROM oven/bun:${BUN_VERSION} AS bun-toolchain
+
+FROM rust:${RUST_VERSION}-bookworm AS rust-toolchain
+RUN rustup component add rustfmt clippy
+
+FROM docker:${DOCKER_CLI_TAG} AS docker-toolchain
+
+FROM jenkins/inbound-agent:${JENKINS_INBOUND_AGENT_TAG}
+
+ARG RUST_VERSION
+ARG BUN_VERSION
+
+LABEL org.opencontainers.image.title="DiskSage Jenkins Linux Agent" \
+  org.opencontainers.image.description="Dedicated non-root Linux inbound Jenkins agent for the DiskSage pipeline" \
+  org.opencontainers.image.source="https://github.com/RafiKK98/disksage"
+
+USER root
+
+ENV DEBIAN_FRONTEND=noninteractive \
+  RUSTUP_HOME=/home/jenkins/.rustup \
+  CARGO_HOME=/home/jenkins/.cargo \
+  JENKINS_AGENT_WORKDIR=/home/jenkins/agent \
+  PATH=/home/jenkins/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+RUN apt-get update \
+  && apt-get install --yes --no-install-recommends \
+    build-essential \
+    ca-certificates \
+    curl \
+    file \
+    gawk \
+    git \
+    libayatana-appindicator3-dev \
+    librsvg2-dev \
+    libssl-dev \
+    libgtk-3-dev \
+    libwebkit2gtk-4.1-dev \
+    libxdo-dev \
+    pkg-config \
+    wget \
+  && rm -rf /var/lib/apt/lists/*
+
+COPY --from=bun-toolchain /usr/local/bin/bun /usr/local/bin/bun
+RUN ln -s /usr/local/bin/bun /usr/local/bin/bunx
+
+COPY --from=docker-toolchain /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker-toolchain /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
+COPY --from=docker-toolchain /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
+RUN ln -s /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/bin/docker-compose
+
+COPY --from=rust-toolchain /usr/local/rustup /home/jenkins/.rustup
+COPY --from=rust-toolchain /usr/local/cargo /home/jenkins/.cargo
+
+RUN mkdir -p /home/jenkins/agent \
+  && chown -R jenkins:jenkins /home/jenkins/.rustup /home/jenkins/.cargo /home/jenkins/agent
+
+USER jenkins
+
+RUN test "$(rustc --version | awk '{print $2}')" = "${RUST_VERSION}" \
+  && test "$(bun --version)" = "${BUN_VERSION}" \
+  && rustc --version \
+  && cargo --version \
+  && rustfmt --version \
+  && cargo clippy --version \
+  && bun --version \
+  && git --version \
+  && curl --version | head -n 1 \
+  && awk 'BEGIN { print "awk-ok" }' \
+  && docker --version \
+  && docker compose version
+
+WORKDIR /home/jenkins/agent

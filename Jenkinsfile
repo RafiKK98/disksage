@@ -13,8 +13,8 @@ pipeline {
     parameters {
         booleanParam(name: 'RUN_WINDOWS_PACKAGE', defaultValue: true, description: 'Build and package Windows native executable and NSIS installer on a Windows agent.')
         booleanParam(name: 'PUBLISH_GITHUB_RELEASE', defaultValue: false, description: 'Publish release artifacts to GitHub Release. Requires v* tag and GitHub credentials.')
-        stringParam(name: 'GITHUB_REPOSITORY', defaultValue: 'RafiKK98/disksage', description: 'GitHub owner/repository slug for release publishing.')
-        stringParam(name: 'GITHUB_CREDENTIALS_ID', defaultValue: 'github-disksage-release', description: 'Jenkins secret text credentials ID for GitHub API release access.')
+        string(name: 'GITHUB_REPOSITORY', defaultValue: 'RafiKK98/disksage', description: 'GitHub owner/repository slug for release publishing.')
+        string(name: 'GITHUB_CREDENTIALS_ID', defaultValue: 'github-disksage-release', description: 'Jenkins secret text credentials ID for GitHub API release access.')
     }
 
     environment {
