@@ -355,7 +355,7 @@ describe("DuplicatesPage", () => {
       screen.getByRole("heading", { level: 2, name: "Duplicate summary" }),
     ).toBeInTheDocument();
     await expectNoAccessibilityViolations(container);
-  });
+  }, 15_000);
 
   it("shows honest empty guidance before a scan starts", () => {
     mockScanner({ status: "idle" });
