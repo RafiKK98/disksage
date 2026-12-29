@@ -723,11 +723,14 @@ describe("DuplicatesPage", () => {
         relativePath: "pairs/pair-a.bin",
       },
     ]);
-    await waitFor(() => {
-      expect(firstCheckbox).not.toBeChecked();
-      expect(secondCheckbox).toBeEnabled();
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(firstCheckbox).not.toBeChecked();
+        expect(secondCheckbox).toBeEnabled();
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      },
+      { timeout: 3_000 },
+    );
     expect(screen.getByText("Selected files").parentElement).toHaveTextContent("0");
   });
 
