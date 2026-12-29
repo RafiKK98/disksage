@@ -130,9 +130,10 @@ pipeline {
                     project="${project%-}"
                     printf '%s\\n' "$project" > .jenkins-compose-project
                     export COMPOSE_PROJECT_NAME="$project"
-                    docker compose config --quiet
-                    docker compose build ci
-                    docker compose run --rm ci
+                    validation_placeholder='ci-validation-only-not-a-jenkins-secret'
+                    JENKINS_AGENT_SECRET="$validation_placeholder" docker compose config --quiet
+                    JENKINS_AGENT_SECRET="$validation_placeholder" docker compose build ci
+                    JENKINS_AGENT_SECRET="$validation_placeholder" docker compose run --rm ci
                 '''
             }
         }
