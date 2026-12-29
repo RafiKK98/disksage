@@ -5,7 +5,6 @@ services:
       dockerfile: docker/Dockerfile.ci
     working_dir: /workspace
     volumes:
-      - .:/workspace
       - bun-deps:/workspace/node_modules
       - frontend-dist:/workspace/dist
       - cargo-registry:/usr/local/cargo/registry
